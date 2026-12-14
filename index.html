@@ -70,6 +70,16 @@
       <button id="fire-btn" data-action="fire">FIRE</button>
       <button id="mute-btn" class="ctl" title="Sound on/off">🔊</button>
     </div>
+
+    <!-- Chat box: only shows up in online games -->
+    <div id="chat" class="hidden">
+      <div id="chat-log" aria-live="polite"></div>
+      <form id="chat-form">
+        <input id="chat-input" maxlength="200" placeholder="Type a message to your friend…" autocomplete="off" aria-label="Chat message">
+        <button type="submit" id="chat-send">Send</button>
+      </form>
+      <p class="chat-hint">Press Enter to send. Click the battlefield to aim with the keys again.</p>
+    </div>
   </main>
   <!-- Supabase passes moves between the two computers in online games -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>

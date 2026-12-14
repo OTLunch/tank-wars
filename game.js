@@ -124,6 +124,7 @@ function newGame(mode) {
   if (mode === 'online') {
     online.started = true;
     send('start', snapshot());
+    showChat();
   }
   startTurn();
 }
@@ -860,6 +861,36 @@ const codeInput = document.getElementById('code-input');
 
 function lobbyMsg(text) { lobbyMsgEl.textContent = text; }
 
+// ---------- Chat ----------
+const chatEl = document.getElementById('chat');
+const chatLog = document.getElementById('chat-log');
+const chatInput = document.getElementById('chat-input');
+
+function addChat(who, text, color) {
+  const row = document.createElement('div');
+  row.className = 'msg';
+  const name = document.createElement('b');
+  name.textContent = who + ': ';
+  name.style.color = color;
+  const words = document.createElement('span');
+  words.textContent = text; // shown as plain text, never as code
+  row.append(name, words);
+  chatLog.append(row);
+  while (chatLog.children.length > 60) chatLog.firstChild.remove();
+  chatLog.scrollTop = chatLog.scrollHeight;
+}
+
+function showChat() { show(chatEl); }
+
+document.getElementById('chat-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const text = chatInput.value.trim().slice(0, 200);
+  if (!text || !online.channel) return;
+  send('chat', { text });
+  addChat('You', text, COLORS[online.me]);
+  chatInput.value = '';
+});
+
 function makeCode() {
   const letters = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // no look-alikes like O/0 or I/1
   let code = '';
@@ -937,6 +968,12 @@ function connect(code, role) {
     .on('broadcast', { event: 'aim' }, ({ payload }) => receiveAim(payload))
     .on('broadcast', { event: 'fire' }, ({ payload }) => receiveFire(payload))
     .on('broadcast', { event: 'sync' }, ({ payload }) => receiveSync(payload))
+    .on('broadcast', { event: 'chat' }, ({ payload }) => {
+      if (!payload || typeof payload.text !== 'string' || !payload.text.trim()) return;
+      showChat();
+      addChat('Friend', payload.text.slice(0, 200), COLORS[1 - online.me]);
+      playThump(900, 700, 0.12, 0.15); // little "ding" for a new message
+    })
     .on('presence', { event: 'sync' }, () => {
       online.friendHere = Object.keys(ch.presenceState()).length > 1;
       updateControls();
@@ -969,6 +1006,8 @@ function leaveOnline() {
   if (online.channel && supa) supa.removeChannel(online.channel);
   online.channel = null;
   online.started = false;
+  hide(chatEl);
+  chatLog.textContent = '';
   online.friendHere = false;
   online.pendingSync = null;
 }
@@ -982,6 +1021,7 @@ function receiveStart(p) {
   applySnapshot(p);
   resetEffects();
   hideAllOverlays();
+  showChat();
   if (state.tanks.some((t) => t.health <= 0)) showGameOver();
   else startTurn();
 }
