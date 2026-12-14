@@ -10,7 +10,7 @@ An original side-view artillery game. Two tanks sit on rolling hills and take tu
 
 ## How the game works (as Larry designed it, 2026-12-14)
 - **View:** Side view. Rolling hills are made fresh for each game.
-- **Modes:** A start menu offers **1 Player (vs Computer)** or **2 Players** (taking turns at one computer).
+- **Modes:** A start menu offers **1 Player (vs Computer)**, **2 Players** (taking turns at one computer) or **Online** (two computers). Online: one player clicks *Host a game* and gets a 4-letter code; the other types the code and clicks *Join*. The host is the left tank.
 - **Controls:** Left/Right arrows tilt the barrel, Up/Down change power, and Space or Enter fires. Hold Shift for steps of 5. On-screen buttons do the same thing, and you can hold them down.
 - **Features:** Wind changes each turn, explosions carve craters (tanks fall into them), each tank has 100 health (a direct hit does 35, so about 3 hits wins), and the browser makes its own sound effects, with a mute button.
 - **Computer player:** It tests many shots "in its head", picks the best one, then adds some wobble. It gets more accurate with every shot.
@@ -20,11 +20,14 @@ An original side-view artillery game. Two tanks sit on rolling hills and take tu
 |---|---|
 | `index.html` | The page: game screen, menus and control buttons |
 | `style.css` | Colors, layout and button looks |
-| `game.js` | All the game logic: ground, tanks, shooting, computer player, drawing, sound |
+| `game.js` | All the game logic: ground, tanks, shooting, computer player, drawing, sound, online play |
+| `.claude/serve.js` | A tiny local web server for testing (started from `.claude/launch.json`) |
 
 Settings that are easy to tweak sit at the top of `game.js`: `GRAVITY`, `WIND_FORCE`, `BLAST_RADIUS`, `MAX_DAMAGE` and others.
 
-**To play:** double-click `index.html` to open it in a web browser. No internet or installs are needed.
+**To play:** double-click `index.html` to open it in a web browser. 1- and 2-player modes need no internet; Online mode does.
+
+**How online play works:** both computers join a Supabase Realtime *broadcast channel* named `tankwars-<CODE>`. It reuses the Solitaire Supabase project (same URL and public key) and needs no database tables. Messages: `hello` (guest asks to join), `start` (full battlefield), `aim`, `fire`, and `sync` (after a shot lands, the shooter sends the resulting ground, health, wind and whose turn it is, so both screens stay identical). Note: a browser pauses games in background tabs, so a shot only finishes when the shooter's window is visible.
 
 ---
 
@@ -37,8 +40,8 @@ Settings that are easy to tweak sit at the top of `game.js`: `GRAVITY`, `WIND_FO
 - [ ] Playtest and refine until the game feels good (difficulty, power, wind strength)
 
 ### Phase 2 — GitHub Setup
-- [ ] Initialize a git repository in this folder
-- [ ] Make the first commit
+- [x] Initialize a git repository in this folder
+- [x] Make the first commit
 - [ ] Create a new repo on GitHub (account **OTLunch**, GitHub CLI already signed in) and push
 
 ### Phase 3 — Share with Friends & Family
@@ -55,7 +58,7 @@ Settings that are easy to tweak sit at the top of `game.js`: `GRAVITY`, `WIND_FO
 ---
 
 ## Current Status
-> **Phase 1: first playable version is done.** Next, Larry and Kevin playtest it and decide what to tweak.
+> **Online play added (2026-12-14)** and tested with two browser windows. Next: push to GitHub (OTLunch/tank-wars) and deploy to Netlify so Larry and Kevin can play from their own computers.
 
 ## Key Decisions Log
 | Decision | Choice | Reason |
@@ -64,6 +67,7 @@ Settings that are easy to tweak sit at the top of `game.js`: `GRAVITY`, `WIND_FO
 | Players | 1P vs computer and 2P hot-seat | Larry wanted both |
 | Controls | Keyboard + on-screen buttons | The buttons will also work on phones later |
 | Tech | Plain HTML/CSS/JavaScript with one canvas | Same as Solitaire: no installs, opens by double-click |
+| Online play | Supabase Realtime broadcast + Netlify hosting, joined by a 4-letter code | Larry chose it over the Claude artifact page: no sign-in needed, free, same services as Solitaire |
 
 ## Notes for Claude
 - Check this file at the start of every session to see where we left off.
