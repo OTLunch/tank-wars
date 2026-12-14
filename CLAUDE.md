@@ -42,10 +42,10 @@ Settings that are easy to tweak sit at the top of `game.js`: `GRAVITY`, `WIND_FO
 ### Phase 2 — GitHub Setup
 - [x] Initialize a git repository in this folder
 - [x] Make the first commit
-- [ ] Create a new repo on GitHub (account **OTLunch**, GitHub CLI already signed in) and push
+- [x] Create a new repo on GitHub and push: **https://github.com/OTLunch/tank-wars**
 
 ### Phase 3 — Share with Friends & Family
-- [ ] Deploy to Netlify (same as Solitaire, which is at https://lunchtimesolitare.netlify.app)
+- [x] Deploy to Netlify: **https://lunchtime-tankwars.netlify.app** (Netlify project `lunchtime-tankwars`, auto-deploys on every `git push` to master)
 - [ ] Share the link
 
 ### Ideas for later
@@ -58,7 +58,7 @@ Settings that are easy to tweak sit at the top of `game.js`: `GRAVITY`, `WIND_FO
 ---
 
 ## Current Status
-> **Online play added (2026-12-14)** and tested with two browser windows. Next: push to GitHub (OTLunch/tank-wars) and deploy to Netlify so Larry and Kevin can play from their own computers.
+> **Live and playable online (2026-12-14)** at https://lunchtime-tankwars.netlify.app. Online play was tested on the live site with two browser windows. Next: Larry and Kevin play a real online game from their own computers and decide what to tweak.
 
 ## Key Decisions Log
 | Decision | Choice | Reason |
