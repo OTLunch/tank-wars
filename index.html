@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Tank Wars</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="app">
+    <div id="stage">
+      <canvas id="game" width="1000" height="560"></canvas>
+
+      <!-- Start menu -->
+      <div id="menu" class="overlay">
+        <h1>TANK WARS</h1>
+        <p class="tagline">Aim. Fire. Mind the wind.</p>
+        <div class="menu-buttons">
+          <button class="big-btn" data-mode="1p">1 Player <small>vs Computer</small></button>
+          <button class="big-btn" data-mode="2p">2 Players <small>take turns</small></button>
+          <button class="big-btn online" id="online-btn">Online <small>two computers</small></button>
+        </div>
+        <div class="howto">
+          <p><b>◀ ▶</b> or <b>Left / Right arrows</b> to tilt your barrel</p>
+          <p><b>▼ ▲</b> or <b>Up / Down arrows</b> to change power</p>
+          <p><b>FIRE</b> or <b>Spacebar</b> to shoot</p>
+          <p>Hold <b>Shift</b> with the arrow keys for bigger steps</p>
+        </div>
+      </div>
+
+      <!-- Online lobby: host a game or join one with a code -->
+      <div id="lobby" class="overlay hidden">
+        <h2>Play online</h2>
+        <div id="lobby-choose">
+          <button class="big-btn" id="host-btn">Host a game <small>get a code to share</small></button>
+          <div class="join-row">
+            <input id="code-input" maxlength="4" placeholder="CODE" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Game code">
+            <button class="big-btn" id="join-btn">Join</button>
+          </div>
+        </div>
+        <div id="lobby-code" class="code hidden"></div>
+        <p id="lobby-msg"></p>
+        <button class="big-btn secondary" id="lobby-back">Back</button>
+      </div>
+
+      <!-- Game over screen -->
+      <div id="gameover" class="overlay hidden">
+        <h1 id="winner-text">Winner!</h1>
+        <div class="menu-buttons">
+          <button class="big-btn" id="again-btn">Play Again</button>
+          <button class="big-btn secondary" id="menu-btn">Main Menu</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="controls">
+      <div id="turn-label">&nbsp;</div>
+      <div class="control-group">
+        <span class="label">Angle</span>
+        <button class="ctl" data-action="angle-left" title="Tilt left">◀</button>
+        <span class="value" id="angle-value">45°</span>
+        <button class="ctl" data-action="angle-right" title="Tilt right">▶</button>
+      </div>
+      <div class="control-group">
+        <span class="label">Power</span>
+        <button class="ctl" data-action="power-down" title="Less power">▼</button>
+        <span class="value" id="power-value">50</span>
+        <button class="ctl" data-action="power-up" title="More power">▲</button>
+      </div>
+      <button id="fire-btn" data-action="fire">FIRE</button>
+      <button id="mute-btn" class="ctl" title="Sound on/off">🔊</button>
+    </div>
+  </main>
+  <!-- Supabase passes moves between the two computers in online games -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>

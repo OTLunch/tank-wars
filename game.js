@@ -1,0 +1,1082 @@
+// =============================================================
+//  TANK WARS - a side-view artillery game
+//  Everything that makes the game work lives in this one file.
+// =============================================================
+'use strict';
+
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const W = canvas.width;   // 1000
+const H = canvas.height;  // 560
+
+// ---------- Game settings (tweak these to change how it feels) ----------
+const GRAVITY = 300;        // how fast shells fall
+const POWER_SCALE = 6.5;    // power 100 = 650 pixels per second
+const WIND_FORCE = 8;       // how hard each point of wind pushes
+const MAX_WIND = 10;
+const BLAST_RADIUS = 32;    // size of the explosion / crater
+const MAX_DAMAGE = 35;      // damage of a direct hit (3 hits wins)
+const STEP = 1 / 120;       // physics runs in small, equal time steps
+const BARREL_LENGTH = 18;
+const TANK_HIT_RADIUS = 12;
+
+const COLORS = ['#4caf50', '#e53935'];
+
+// ---------- Everything that changes while playing ----------
+const state = {
+  mode: null,          // '1p' or '2p'
+  phase: 'menu',       // menu, aiming, flying, exploding, settling, waiting, gameover
+  terrain: new Float32Array(W), // height of the ground at each x
+  tanks: [],
+  current: 0,          // whose turn it is (0 or 1)
+  wind: 0,
+  shell: null,
+  stepCount: 0,
+  accumulator: 0,
+  explosion: null,
+  particles: [],
+  texts: [],           // floating "-35" style numbers
+  trails: [[], []],    // dotted line of each player's last shot
+  ai: null,
+  aiShots: 0,
+  waitTimer: 0,
+  afterWait: null,
+  muted: false,
+  time: 0,
+};
+
+// ---------- Small helpers ----------
+const rand = (a, b) => a + Math.random() * (b - a);
+const randInt = (a, b) => Math.floor(rand(a, b + 1));
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const toRad = (deg) => (deg * Math.PI) / 180;
+
+// =============================================================
+//  THE GROUND
+// =============================================================
+function makeTerrain() {
+  const t = state.terrain;
+  // Add a few smooth waves together to make rolling hills
+  const waves = [
+    { amp: rand(50, 80), freq: rand(1, 2), phase: rand(0, 6.28) },
+    { amp: rand(20, 40), freq: rand(2.5, 4.5), phase: rand(0, 6.28) },
+    { amp: rand(6, 14), freq: rand(7, 11), phase: rand(0, 6.28) },
+  ];
+  const base = H * rand(0.6, 0.68);
+  for (let x = 0; x < W; x++) {
+    let y = base;
+    for (const w of waves) y += w.amp * Math.sin((x / W) * w.freq * Math.PI * 2 + w.phase);
+    t[x] = clamp(y, H * 0.3, H - 40);
+  }
+}
+
+// Level out a little pad so a tank can sit flat
+function flattenAt(cx) {
+  const t = state.terrain;
+  const y = t[cx];
+  for (let x = cx - 16; x <= cx + 16; x++) {
+    if (x >= 0 && x < W) t[x] = y;
+  }
+}
+
+// The highest ground under a tank (where it rests)
+function groundUnder(x) {
+  let top = H;
+  for (let i = Math.round(x) - 10; i <= Math.round(x) + 10; i++) {
+    if (i >= 0 && i < W) top = Math.min(top, state.terrain[i]);
+  }
+  return top;
+}
+
+// Carve a round hole in the ground
+function makeCrater(cx, cy, r) {
+  const t = state.terrain;
+  for (let x = Math.floor(cx - r); x <= Math.ceil(cx + r); x++) {
+    if (x < 0 || x >= W) continue;
+    const dx = x - cx;
+    if (Math.abs(dx) > r) continue;
+    const dy = Math.sqrt(r * r - dx * dx);
+    const top = cy - dy;
+    const bottom = cy + dy;
+    if (top <= t[x] && bottom > t[x]) t[x] = Math.min(bottom, H - 4);
+  }
+}
+
+// =============================================================
+//  STARTING A GAME
+// =============================================================
+function newGame(mode) {
+  state.mode = mode;
+  makeTerrain();
+
+  const x1 = randInt(70, 220);
+  const x2 = W - randInt(70, 220);
+  flattenAt(x1);
+  flattenAt(x2);
+  makeTanks(x1, x2);
+
+  state.current = 0;
+  state.wind = randInt(-5, 5);
+  resetEffects();
+  hideAllOverlays();
+
+  // Online: tell the other computer about the new battlefield
+  if (mode === 'online') {
+    online.started = true;
+    send('start', snapshot());
+  }
+  startTurn();
+}
+
+function makeTanks(x1, x2) {
+  const mode = state.mode;
+  let names = ['Player 1', 'Player 2'];
+  if (mode === '1p') names = ['You', 'Computer'];
+  if (mode === 'online') names = online.me === 0 ? ['You', 'Friend'] : ['Friend', 'You'];
+  state.tanks = [x1, x2].map((x, i) => ({
+    name: names[i],
+    color: COLORS[i],
+    x,
+    y: groundUnder(x),
+    angle: i === 0 ? 45 : 135,
+    power: 55,
+    health: 100,
+    isAI: mode === '1p' && i === 1,
+    isRemote: mode === 'online' && i !== online.me, // the friend on the other computer
+  }));
+}
+
+function resetEffects() {
+  state.shell = null;
+  state.explosion = null;
+  state.particles = [];
+  state.texts = [];
+  state.trails = [[], []];
+  state.aiShots = 0;
+}
+
+function startTurn() {
+  state.phase = 'aiming';
+  state.ai = null;
+  const tank = state.tanks[state.current];
+  if (tank.isAI) state.ai = planComputerShot(tank);
+  updateControls();
+}
+
+function nextTurn() {
+  state.current = 1 - state.current;
+  // The wind shifts a little each turn
+  state.wind = clamp(state.wind + randInt(-3, 3), -MAX_WIND, MAX_WIND);
+  startTurn();
+}
+
+// =============================================================
+//  SHOOTING
+// =============================================================
+function barrelTip(tank) {
+  const a = toRad(tank.angle);
+  return {
+    x: tank.x + Math.cos(a) * BARREL_LENGTH,
+    y: tank.y - 12 - Math.sin(a) * BARREL_LENGTH,
+  };
+}
+
+function makeShell(tank, angle, power, ownerIndex) {
+  const a = toRad(angle);
+  const tip = barrelTip({ ...tank, angle });
+  return {
+    x: tip.x,
+    y: tip.y,
+    vx: Math.cos(a) * power * POWER_SCALE,
+    vy: -Math.sin(a) * power * POWER_SCALE,
+    age: 0,
+    owner: ownerIndex,
+  };
+}
+
+// Move a shell forward by one small step.
+// Returns null while still flying, or what it hit.
+function stepShell(s, wind) {
+  s.vx += wind * WIND_FORCE * STEP;
+  s.vy += GRAVITY * STEP;
+  s.x += s.vx * STEP;
+  s.y += s.vy * STEP;
+  s.age += STEP;
+
+  if (s.x < -60 || s.x > W + 60) return { type: 'off', x: s.x, y: s.y };
+  if (s.y >= H) return { type: 'ground', x: s.x, y: H };
+
+  for (let i = 0; i < state.tanks.length; i++) {
+    const t = state.tanks[i];
+    if (i === s.owner && s.age < 0.15) continue; // don't hit yourself right away
+    if (Math.hypot(s.x - t.x, s.y - (t.y - 8)) < TANK_HIT_RADIUS) {
+      return { type: 'tank', tank: i, x: s.x, y: s.y };
+    }
+  }
+
+  if (s.x >= 0 && s.x < W && s.y >= state.terrain[Math.floor(s.x)]) {
+    return { type: 'ground', x: s.x, y: s.y };
+  }
+  return null;
+}
+
+function fire() {
+  if (state.phase !== 'aiming') return;
+  const tank = state.tanks[state.current];
+  state.shell = makeShell(tank, tank.angle, tank.power, state.current);
+  state.trails[state.current] = [];
+  state.stepCount = 0;
+  state.accumulator = 0;
+  state.phase = 'flying';
+  if (tank.isAI) state.aiShots++;
+  if (state.mode === 'online' && !tank.isRemote) send('fire', { angle: tank.angle, power: tank.power });
+  playFire();
+  updateControls();
+}
+
+function handleImpact(hit) {
+  state.shell = null;
+  if (hit.type === 'off') {
+    addText(clamp(hit.x, 40, W - 40), 80, 'Miss!', '#ffffff');
+    wait(0.6, afterShot);
+    return;
+  }
+  explode(hit.x, hit.y, hit.type === 'tank');
+}
+
+function explode(x, y, direct) {
+  makeCrater(x, y, BLAST_RADIUS);
+
+  // Damage anything close to the blast
+  state.tanks.forEach((t) => {
+    const d = Math.hypot(x - t.x, y - (t.y - 8));
+    const dmg = Math.round(MAX_DAMAGE * clamp(1 - d / (BLAST_RADIUS + 14), 0, 1));
+    if (dmg > 0) {
+      t.health = Math.max(0, t.health - dmg);
+      addText(t.x, t.y - 40, '-' + dmg, '#ffeb3b');
+    }
+  });
+  if (direct) addText(x, y - 70, 'Direct hit!', '#ffffff');
+
+  // Flying dirt and sparks
+  for (let i = 0; i < 40; i++) {
+    const a = rand(0, Math.PI * 2);
+    const sp = rand(60, 260);
+    state.particles.push({
+      x, y,
+      vx: Math.cos(a) * sp,
+      vy: Math.sin(a) * sp - 120,
+      life: rand(0.5, 1.1),
+      age: 0,
+      color: Math.random() < 0.5 ? '#ffb300' : '#6d4c2f',
+      size: rand(2, 4),
+    });
+  }
+
+  state.explosion = { x, y, t: 0 };
+  state.phase = 'exploding';
+  playBoom();
+}
+
+// After everything has landed: is the game over, or next player's turn?
+function afterShot() {
+  if (state.mode === 'online') return onlineAfterShot();
+  const dead = state.tanks.filter((t) => t.health <= 0);
+  if (dead.length > 0) {
+    state.phase = 'waiting';
+    wait(1.0, showGameOver);
+  } else {
+    nextTurn();
+  }
+}
+
+function wait(seconds, then) {
+  state.phase = 'waiting';
+  state.waitTimer = seconds;
+  state.afterWait = then;
+}
+
+function showGameOver() {
+  state.phase = 'gameover';
+  const alive = state.tanks.filter((t) => t.health > 0);
+  let msg;
+  if (alive.length === 0) msg = "It's a tie!";
+  else if (state.mode === '1p') msg = alive[0].isAI ? 'The computer wins!' : 'You win!';
+  else if (state.mode === 'online') msg = alive[0].isRemote ? 'Your friend wins!' : 'You win!';
+  else msg = alive[0].name + ' wins!';
+  document.getElementById('winner-text').textContent = msg;
+  show(gameoverEl);
+  updateControls();
+}
+
+// =============================================================
+//  THE COMPUTER PLAYER
+// =============================================================
+// It tries lots of shots "in its head", picks the best one,
+// then adds some wobble so it isn't perfect. It gets a bit
+// more accurate each time it shoots.
+function planComputerShot(tank) {
+  const me = state.tanks.indexOf(tank);
+  const target = state.tanks[1 - me];
+  const shootLeft = target.x < tank.x;
+  let best = { angle: shootLeft ? 135 : 45, power: 60, score: Infinity };
+
+  const aStart = shootLeft ? 95 : 15;
+  const aEnd = shootLeft ? 165 : 85;
+  for (let angle = aStart; angle <= aEnd; angle += 2) {
+    for (let power = 15; power <= 100; power += 1.5) {
+      const s = makeShell(tank, angle, power, me);
+      let hit = null;
+      for (let i = 0; i < 2000 && !hit; i++) hit = stepShell(s, state.wind);
+      if (!hit || hit.type === 'off') continue;
+      let score;
+      if (hit.type === 'tank') score = hit.tank === me ? Infinity : 0;
+      else score = Math.abs(hit.x - target.x);
+      if (score < best.score) best = { angle, power, score };
+    }
+  }
+
+  const wobble = Math.max(1.5, 9 - state.aiShots * 2.5);
+  return {
+    angle: clamp(Math.round(best.angle + rand(-2, 2)), 0, 180),
+    power: clamp(Math.round(best.power + rand(-wobble, wobble)), 5, 100),
+    pause: 0.5,
+  };
+}
+
+function updateComputer(dt) {
+  const tank = state.tanks[state.current];
+  const plan = state.ai;
+  if (!plan) return;
+  // Slowly turn the barrel and set power so you can watch it aim
+  const da = plan.angle - tank.angle;
+  const dp = plan.power - tank.power;
+  if (Math.abs(da) > 0.5) tank.angle += Math.sign(da) * Math.min(Math.abs(da), 50 * dt);
+  else tank.angle = plan.angle;
+  if (Math.abs(dp) > 0.5) tank.power += Math.sign(dp) * Math.min(Math.abs(dp), 40 * dt);
+  else tank.power = plan.power;
+
+  if (tank.angle === plan.angle && tank.power === plan.power) {
+    plan.pause -= dt;
+    if (plan.pause <= 0) fire();
+  }
+  updateControls();
+}
+
+// =============================================================
+//  UPDATING EVERY FRAME
+// =============================================================
+function update(dt) {
+  state.time += dt;
+
+  // Particles and floating text always move
+  for (const p of state.particles) {
+    p.age += dt;
+    p.vy += GRAVITY * dt;
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+  }
+  state.particles = state.particles.filter((p) => p.age < p.life);
+  for (const t of state.texts) t.age += dt;
+  state.texts = state.texts.filter((t) => t.age < 1.4);
+
+  switch (state.phase) {
+    case 'aiming':
+      if (state.tanks[state.current].isAI) updateComputer(dt);
+      break;
+
+    case 'flying':
+      state.accumulator += dt;
+      while (state.accumulator >= STEP && state.shell) {
+        state.accumulator -= STEP;
+        const hit = stepShell(state.shell, state.wind);
+        state.stepCount++;
+        if (state.stepCount % 3 === 0) {
+          state.trails[state.current].push({ x: state.shell.x, y: state.shell.y });
+        }
+        if (hit) handleImpact(hit);
+      }
+      break;
+
+    case 'exploding':
+      state.explosion.t += dt;
+      if (state.explosion.t > 0.5) {
+        state.explosion = null;
+        state.phase = 'settling';
+      }
+      break;
+
+    case 'settling': {
+      // Tanks fall down into craters
+      let moving = false;
+      for (const t of state.tanks) {
+        const g = groundUnder(t.x);
+        if (t.y < g - 0.5) {
+          t.y = Math.min(g, t.y + 220 * dt);
+          moving = true;
+        } else {
+          t.y = g;
+        }
+      }
+      if (!moving) afterShot();
+      break;
+    }
+
+    case 'waiting':
+      state.waitTimer -= dt;
+      if (state.waitTimer <= 0) {
+        const then = state.afterWait;
+        state.afterWait = null;
+        then();
+      }
+      break;
+  }
+}
+
+function addText(x, y, text, color) {
+  state.texts.push({ x, y, text, color, age: 0 });
+}
+
+// =============================================================
+//  DRAWING
+// =============================================================
+function draw() {
+  // Sky
+  const sky = ctx.createLinearGradient(0, 0, 0, H);
+  sky.addColorStop(0, '#1b2a4a');
+  sky.addColorStop(0.6, '#4a6fa5');
+  sky.addColorStop(1, '#f2b880');
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, W, H);
+
+  drawTerrain();
+  drawTrails();
+  state.tanks.forEach((t, i) => drawTank(t, i));
+  drawShell();
+  drawExplosion();
+  drawParticles();
+  drawTexts();
+  if (state.tanks.length) drawHud();
+}
+
+function drawTerrain() {
+  const t = state.terrain;
+  ctx.beginPath();
+  ctx.moveTo(0, H);
+  for (let x = 0; x < W; x++) ctx.lineTo(x, t[x]);
+  ctx.lineTo(W, H);
+  ctx.closePath();
+  const dirt = ctx.createLinearGradient(0, H * 0.3, 0, H);
+  dirt.addColorStop(0, '#7a5a35');
+  dirt.addColorStop(1, '#3e2b19');
+  ctx.fillStyle = dirt;
+  ctx.fill();
+
+  // Grass along the top
+  ctx.beginPath();
+  for (let x = 0; x < W; x++) {
+    if (x === 0) ctx.moveTo(x, t[x]);
+    else ctx.lineTo(x, t[x]);
+  }
+  ctx.strokeStyle = '#5c9e3a';
+  ctx.lineWidth = 4;
+  ctx.stroke();
+}
+
+function drawTrails() {
+  state.trails.forEach((trail, i) => {
+    ctx.fillStyle = COLORS[i];
+    ctx.globalAlpha = 0.45;
+    for (const p of trail) {
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 1.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  });
+  ctx.globalAlpha = 1;
+}
+
+function drawTank(t, i) {
+  if (t.health <= 0) {
+    // A wrecked tank: dark and smoking
+    ctx.fillStyle = '#2b2b2b';
+    ctx.fillRect(t.x - 12, t.y - 7, 24, 7);
+    ctx.fillStyle = 'rgba(80,80,80,0.6)';
+    for (let k = 0; k < 3; k++) {
+      const s = (state.time * 0.8 + k / 3) % 1;
+      ctx.beginPath();
+      ctx.arc(t.x + Math.sin(s * 6 + k) * 4, t.y - 10 - s * 40, 4 + s * 8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    return;
+  }
+
+  // Barrel
+  const tip = barrelTip(t);
+  ctx.strokeStyle = '#222';
+  ctx.lineWidth = 4;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(t.x, t.y - 12);
+  ctx.lineTo(tip.x, tip.y);
+  ctx.stroke();
+
+  // Dome
+  ctx.fillStyle = t.color;
+  ctx.beginPath();
+  ctx.arc(t.x, t.y - 10, 7, Math.PI, 0);
+  ctx.fill();
+
+  // Body
+  ctx.fillRect(t.x - 12, t.y - 11, 24, 6);
+
+  // Tracks
+  ctx.fillStyle = '#2b2b2b';
+  ctx.beginPath();
+  ctx.roundRect(t.x - 14, t.y - 6, 28, 7, 3);
+  ctx.fill();
+
+  // Bouncing arrow over whoever's turn it is
+  if (state.phase === 'aiming' && i === state.current) {
+    const bob = Math.sin(state.time * 5) * 4;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(t.x, t.y - 34 + bob);
+    ctx.lineTo(t.x - 7, t.y - 44 + bob);
+    ctx.lineTo(t.x + 7, t.y - 44 + bob);
+    ctx.closePath();
+    ctx.fill();
+  }
+}
+
+function drawShell() {
+  const s = state.shell;
+  if (!s) return;
+  if (s.y < 0) {
+    // Above the screen: show a little marker at the top edge
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(s.x, 4);
+    ctx.lineTo(s.x - 6, 14);
+    ctx.lineTo(s.x + 6, 14);
+    ctx.closePath();
+    ctx.fill();
+    return;
+  }
+  ctx.fillStyle = '#111';
+  ctx.beginPath();
+  ctx.arc(s.x, s.y, 3.5, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawExplosion() {
+  const e = state.explosion;
+  if (!e) return;
+  const k = e.t / 0.5;
+  const r = BLAST_RADIUS * (0.4 + k * 0.9);
+  const g = ctx.createRadialGradient(e.x, e.y, 0, e.x, e.y, r);
+  g.addColorStop(0, `rgba(255,255,220,${1 - k})`);
+  g.addColorStop(0.4, `rgba(255,170,0,${0.9 * (1 - k)})`);
+  g.addColorStop(1, 'rgba(200,40,0,0)');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(e.x, e.y, r, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawParticles() {
+  for (const p of state.particles) {
+    ctx.globalAlpha = 1 - p.age / p.life;
+    ctx.fillStyle = p.color;
+    ctx.fillRect(p.x, p.y, p.size, p.size);
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawTexts() {
+  ctx.textAlign = 'center';
+  ctx.font = 'bold 20px Segoe UI, Arial';
+  for (const t of state.texts) {
+    ctx.globalAlpha = 1 - t.age / 1.4;
+    ctx.fillStyle = '#000';
+    ctx.fillText(t.text, t.x + 1, t.y - t.age * 30 + 1);
+    ctx.fillStyle = t.color;
+    ctx.fillText(t.text, t.x, t.y - t.age * 30);
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawHud() {
+  // Health bars in the top corners
+  state.tanks.forEach((t, i) => {
+    const w = 200;
+    const x = i === 0 ? 16 : W - 16 - w;
+    const y = 16;
+    ctx.textAlign = i === 0 ? 'left' : 'right';
+    ctx.font = 'bold 16px Segoe UI, Arial';
+    ctx.fillStyle = t.color;
+    ctx.fillText(t.name, i === 0 ? x : x + w, y + 12);
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.fillRect(x, y + 20, w, 12);
+    ctx.fillStyle = t.health > 50 ? '#66bb6a' : t.health > 25 ? '#ffca28' : '#ef5350';
+    ctx.fillRect(x, y + 20, (w * t.health) / 100, 12);
+    ctx.strokeStyle = 'rgba(255,255,255,0.6)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x + 0.5, y + 20.5, w - 1, 11);
+  });
+
+  // Wind in the top middle
+  const cx = W / 2;
+  ctx.textAlign = 'center';
+  ctx.font = 'bold 15px Segoe UI, Arial';
+  ctx.fillStyle = '#ffffff';
+  const w = state.wind;
+  ctx.fillText(w === 0 ? 'Wind: calm' : `Wind: ${Math.abs(w)} ${w > 0 ? '→' : '←'}`, cx, 28);
+  if (w !== 0) {
+    const len = Math.abs(w) * 7;
+    const dir = Math.sign(w);
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(cx - (dir * len) / 2, 42);
+    ctx.lineTo(cx + (dir * len) / 2, 42);
+    ctx.lineTo(cx + (dir * len) / 2 - dir * 6, 37);
+    ctx.moveTo(cx + (dir * len) / 2, 42);
+    ctx.lineTo(cx + (dir * len) / 2 - dir * 6, 47);
+    ctx.stroke();
+  }
+}
+
+// =============================================================
+//  SOUND (made by the browser, no sound files needed)
+// =============================================================
+let audio = null;
+
+function ensureAudio() {
+  if (!audio) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (AC) audio = new AC();
+  }
+  if (audio && audio.state === 'suspended') audio.resume();
+}
+
+function playNoise(duration, filterFreq, volume) {
+  if (!audio || state.muted) return;
+  const len = Math.floor(audio.sampleRate * duration);
+  const buffer = audio.createBuffer(1, len, audio.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+  const src = audio.createBufferSource();
+  src.buffer = buffer;
+  const filter = audio.createBiquadFilter();
+  filter.type = 'lowpass';
+  filter.frequency.value = filterFreq;
+  const gain = audio.createGain();
+  const now = audio.currentTime;
+  gain.gain.setValueAtTime(volume, now);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+  src.connect(filter).connect(gain).connect(audio.destination);
+  src.start();
+}
+
+function playThump(fromHz, toHz, duration, volume) {
+  if (!audio || state.muted) return;
+  const osc = audio.createOscillator();
+  const gain = audio.createGain();
+  const now = audio.currentTime;
+  osc.frequency.setValueAtTime(fromHz, now);
+  osc.frequency.exponentialRampToValueAtTime(toHz, now + duration);
+  gain.gain.setValueAtTime(volume, now);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+  osc.connect(gain).connect(audio.destination);
+  osc.start();
+  osc.stop(now + duration);
+}
+
+function playFire() {
+  playNoise(0.25, 1500, 0.35);
+  playThump(160, 50, 0.18, 0.5);
+}
+
+function playBoom() {
+  playNoise(1.0, 600, 0.7);
+  playThump(90, 30, 0.6, 0.8);
+}
+
+// =============================================================
+//  BUTTONS AND KEYBOARD
+// =============================================================
+const menuEl = document.getElementById('menu');
+const gameoverEl = document.getElementById('gameover');
+const lobbyEl = document.getElementById('lobby');
+const turnLabel = document.getElementById('turn-label');
+const angleValue = document.getElementById('angle-value');
+const powerValue = document.getElementById('power-value');
+const muteBtn = document.getElementById('mute-btn');
+const actionButtons = document.querySelectorAll('#controls [data-action]');
+
+function show(el) { el.classList.remove('hidden'); }
+function hide(el) { el.classList.add('hidden'); }
+
+function hideAllOverlays() {
+  hide(menuEl);
+  hide(gameoverEl);
+  hide(lobbyEl);
+}
+
+function humanCanAim() {
+  const t = state.tanks[state.current];
+  return state.phase === 'aiming' && !t.isAI && !t.isRemote;
+}
+
+function doAction(action, big) {
+  if (!humanCanAim()) return;
+  const t = state.tanks[state.current];
+  const step = big ? 5 : 1;
+  if (action === 'angle-left') t.angle = clamp(t.angle + step, 0, 180);
+  if (action === 'angle-right') t.angle = clamp(t.angle - step, 0, 180);
+  if (action === 'power-up') t.power = clamp(t.power + step, 5, 100);
+  if (action === 'power-down') t.power = clamp(t.power - step, 5, 100);
+  if (action === 'fire') fire();
+  else if (state.mode === 'online') sendAimSoon();
+  updateControls();
+}
+
+// Show angle as "45° →" or "30° ←" so it's easy to read
+function angleText(a) {
+  a = Math.round(a);
+  if (a === 90) return '90° ↑';
+  return a < 90 ? `${a}° →` : `${180 - a}° ←`;
+}
+
+function updateControls() {
+  const t = state.tanks[state.current];
+  if (!t) return;
+  angleValue.textContent = angleText(t.angle);
+  powerValue.textContent = Math.round(t.power);
+
+  let label;
+  if (state.phase === 'gameover') label = 'Game over';
+  else if (t.isAI) label = 'Computer is aiming…';
+  else if (t.isRemote && state.phase === 'aiming') label = online.friendHere ? 'Friend is aiming…' : 'Waiting for your friend…';
+  else if (state.phase !== 'aiming') label = 'Fire!';
+  else label = t.name === 'You' ? 'Your turn' : `${t.name}'s turn`;
+  turnLabel.textContent = label;
+  turnLabel.style.color = t.color;
+
+  const enabled = humanCanAim();
+  actionButtons.forEach((b) => (b.disabled = !enabled));
+}
+
+// Holding a button down keeps changing the value
+actionButtons.forEach((btn) => {
+  let holdTimer = null;
+  let repeatTimer = null;
+  const stop = () => {
+    clearTimeout(holdTimer);
+    clearInterval(repeatTimer);
+  };
+  btn.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    ensureAudio();
+    const action = btn.dataset.action;
+    doAction(action, false);
+    if (action === 'fire') return;
+    holdTimer = setTimeout(() => {
+      repeatTimer = setInterval(() => doAction(action, false), 45);
+    }, 350);
+  });
+  btn.addEventListener('pointerup', stop);
+  btn.addEventListener('pointerleave', stop);
+  btn.addEventListener('pointercancel', stop);
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.target.tagName === 'INPUT') return; // typing a game code
+  const keys = {
+    ArrowLeft: 'angle-left',
+    ArrowRight: 'angle-right',
+    ArrowUp: 'power-up',
+    ArrowDown: 'power-down',
+    ' ': 'fire',
+    Enter: 'fire',
+  };
+  const action = keys[e.key];
+  if (!action) return;
+  e.preventDefault();
+  if ((action === 'fire') && e.repeat) return; // no machine-gun firing by holding Space
+  ensureAudio();
+  doAction(action, e.shiftKey);
+});
+
+menuEl.querySelectorAll('[data-mode]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    ensureAudio();
+    newGame(btn.dataset.mode);
+  });
+});
+document.getElementById('again-btn').addEventListener('click', () => newGame(state.mode));
+document.getElementById('menu-btn').addEventListener('click', () => {
+  leaveOnline();
+  hideAllOverlays();
+  show(menuEl);
+  state.phase = 'menu';
+});
+muteBtn.addEventListener('click', () => {
+  state.muted = !state.muted;
+  muteBtn.textContent = state.muted ? '🔇' : '🔊';
+});
+
+// =============================================================
+//  ONLINE PLAY (two computers)
+// =============================================================
+// Both computers join the same Supabase "channel", named after a
+// 4-letter game code. Each computer sends its moves to the other:
+//   start - the battlefield (hills, tanks, wind) for a new game
+//   aim   - barrel and power, so your friend can watch you aim
+//   fire  - the exact shot, so both screens show the same shell
+//   sync  - after a shot lands, the shooter sends how things ended
+//           up, so both screens always agree
+// Supabase is the same free service Solitaire uses for its leaderboard.
+const SUPABASE_URL = 'https://bdfflithcyzwbtuhtwsn.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_AJJXYJV2yvSGIkq5WBqL6A_XkYGk4pB';
+
+const online = {
+  channel: null,
+  code: '',
+  me: 0,              // 0 = host (left tank), 1 = guest (right tank)
+  started: false,
+  friendHere: false,
+  pendingSync: null,  // a "sync" that arrived before our own shell landed
+  helloTimer: null,
+};
+let supa = null;
+let aimTimer = null;
+
+const lobbyChoose = document.getElementById('lobby-choose');
+const lobbyCode = document.getElementById('lobby-code');
+const lobbyMsgEl = document.getElementById('lobby-msg');
+const codeInput = document.getElementById('code-input');
+
+function lobbyMsg(text) { lobbyMsgEl.textContent = text; }
+
+function makeCode() {
+  const letters = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // no look-alikes like O/0 or I/1
+  let code = '';
+  for (let i = 0; i < 4; i++) code += letters[randInt(0, letters.length - 1)];
+  return code;
+}
+
+function send(type, data) {
+  if (online.channel) online.channel.send({ type: 'broadcast', event: type, payload: data || {} });
+}
+
+function sendAimSoon() {
+  if (aimTimer) return;
+  aimTimer = setTimeout(() => {
+    aimTimer = null;
+    const t = state.tanks[state.current];
+    if (t && !t.isRemote) send('aim', { angle: t.angle, power: t.power });
+  }, 100);
+}
+
+// Everything the other computer needs to draw the same battle
+function snapshot() {
+  return {
+    terrain: Array.from(state.terrain, (v) => Math.round(v * 10) / 10),
+    tanks: state.tanks.map((t) => ({ x: t.x, y: t.y, health: t.health, angle: t.angle, power: t.power })),
+    wind: state.wind,
+    current: state.current,
+  };
+}
+
+function applySnapshot(p) {
+  state.terrain.set(p.terrain);
+  p.tanks.forEach((d, i) => Object.assign(state.tanks[i], d));
+  state.wind = p.wind;
+  state.current = p.current;
+}
+
+function openLobby() {
+  leaveOnline();
+  hideAllOverlays();
+  show(lobbyEl);
+  lobbyChoose.classList.remove('hidden');
+  hide(lobbyCode);
+  lobbyMsg('Host a game and tell your friend the code, or type the code your friend gave you.');
+}
+
+function connect(code, role) {
+  leaveOnline();
+  if (!supa && window.supabase) supa = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+  if (!supa) {
+    lobbyMsg("Can't reach the online service. Check your internet connection and try again.");
+    return;
+  }
+  online.code = code;
+  online.me = role;
+  online.started = false;
+  online.friendHere = false;
+  online.pendingSync = null;
+  lobbyChoose.classList.add('hidden');
+
+  const ch = supa.channel('tankwars-' + code, {
+    config: {
+      broadcast: { self: false },
+      presence: { key: role === 0 ? 'host' : 'guest' },
+    },
+  });
+  online.channel = ch;
+
+  ch.on('broadcast', { event: 'hello' }, () => {
+    if (online.me !== 0) return;
+    if (online.started) send('start', snapshot()); // friend reloaded: send the game in progress
+    else newGame('online');
+  })
+    .on('broadcast', { event: 'start' }, ({ payload }) => receiveStart(payload))
+    .on('broadcast', { event: 'aim' }, ({ payload }) => receiveAim(payload))
+    .on('broadcast', { event: 'fire' }, ({ payload }) => receiveFire(payload))
+    .on('broadcast', { event: 'sync' }, ({ payload }) => receiveSync(payload))
+    .on('presence', { event: 'sync' }, () => {
+      online.friendHere = Object.keys(ch.presenceState()).length > 1;
+      updateControls();
+    })
+    .subscribe((status) => {
+      if (ch !== online.channel) return;
+      if (status === 'SUBSCRIBED') {
+        ch.track({ role });
+        if (role === 0) {
+          lobbyCode.textContent = code;
+          show(lobbyCode);
+          lobbyMsg('Tell your friend this code. The game starts as soon as they join.');
+        } else {
+          lobbyMsg('Looking for game ' + code + '… Make sure your friend has hosted it.');
+          send('hello');
+          online.helloTimer = setInterval(() => {
+            if (online.started) clearInterval(online.helloTimer);
+            else send('hello');
+          }, 2000);
+        }
+      } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+        lobbyMsg('Connection trouble. Check your internet connection, then press Back and try again.');
+      }
+    });
+}
+
+function leaveOnline() {
+  clearInterval(online.helloTimer);
+  online.helloTimer = null;
+  if (online.channel && supa) supa.removeChannel(online.channel);
+  online.channel = null;
+  online.started = false;
+  online.friendHere = false;
+  online.pendingSync = null;
+}
+
+function receiveStart(p) {
+  if (!online.channel) return;
+  clearInterval(online.helloTimer);
+  state.mode = 'online';
+  online.started = true;
+  makeTanks(p.tanks[0].x, p.tanks[1].x);
+  applySnapshot(p);
+  resetEffects();
+  hideAllOverlays();
+  if (state.tanks.some((t) => t.health <= 0)) showGameOver();
+  else startTurn();
+}
+
+function receiveAim(p) {
+  const t = state.tanks[state.current];
+  if (state.mode !== 'online' || state.phase !== 'aiming' || !t || !t.isRemote) return;
+  t.angle = p.angle;
+  t.power = p.power;
+  updateControls();
+}
+
+function receiveFire(p) {
+  const t = state.tanks[state.current];
+  if (state.mode !== 'online' || state.phase !== 'aiming' || !t || !t.isRemote) return;
+  t.angle = p.angle;
+  t.power = p.power;
+  fire();
+}
+
+function receiveSync(p) {
+  if (state.mode !== 'online' || state.phase === 'gameover') return;
+  // Our copy of the shell is still flying: use the result once it lands
+  if (['flying', 'exploding', 'settling', 'waiting'].includes(state.phase)) online.pendingSync = p;
+  else applySync(p);
+}
+
+function applySync(p) {
+  applySnapshot(p);
+  if (state.tanks.some((t) => t.health <= 0)) wait(1.0, showGameOver);
+  else startTurn();
+}
+
+// Called when a shot has finished landing in an online game
+function onlineAfterShot() {
+  const shooter = state.tanks[state.current];
+  if (!shooter.isRemote) {
+    // My shot: I decide what happens next and tell my friend
+    const over = state.tanks.some((t) => t.health <= 0);
+    if (!over) {
+      state.current = 1 - state.current;
+      state.wind = clamp(state.wind + randInt(-3, 3), -MAX_WIND, MAX_WIND);
+    }
+    const snap = snapshot();
+    applySnapshot(snap); // use the exact same numbers we sent, so both screens match
+    send('sync', snap);
+    if (over) wait(1.0, showGameOver);
+    else startTurn();
+  } else if (online.pendingSync) {
+    const p = online.pendingSync;
+    online.pendingSync = null;
+    applySync(p);
+  } else {
+    state.phase = 'syncing'; // wait for my friend's computer to send the result
+    updateControls();
+  }
+}
+
+document.getElementById('online-btn').addEventListener('click', () => {
+  ensureAudio();
+  openLobby();
+});
+document.getElementById('host-btn').addEventListener('click', () => connect(makeCode(), 0));
+function joinFromInput() {
+  const code = codeInput.value.trim().toUpperCase();
+  if (code.length !== 4) {
+    lobbyMsg('Game codes are 4 letters or numbers.');
+    return;
+  }
+  connect(code, 1);
+}
+document.getElementById('join-btn').addEventListener('click', joinFromInput);
+codeInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') joinFromInput();
+});
+document.getElementById('lobby-back').addEventListener('click', () => {
+  leaveOnline();
+  hideAllOverlays();
+  show(menuEl);
+  state.phase = 'menu';
+});
+
+// =============================================================
+//  START!
+// =============================================================
+makeTerrain(); // pretty hills behind the start menu
+updateControls();
+actionButtons.forEach((b) => (b.disabled = true));
+
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  update(dt);
+  draw();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
