@@ -147,6 +147,8 @@ canvas {
   touch-action: manipulation;
 }
 .ctl:hover { background: #435068; }
+.ctl.move { background: #5a4a2a; font-size: 22px; }
+.ctl.move:hover { background: #745f35; }
 
 #fire-btn {
   height: 48px;

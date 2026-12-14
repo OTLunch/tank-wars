@@ -25,6 +25,7 @@
           <p><b>▼ ▲</b> or <b>Up / Down arrows</b> to change power</p>
           <p><b>FIRE</b> or <b>Spacebar</b> to shoot</p>
           <p>Hold <b>Shift</b> with the arrow keys for bigger steps</p>
+          <p><b>Move ⇠ ⇢</b> or <b>A / D</b> to drive one tank length instead of firing</p>
         </div>
       </div>
 
@@ -68,6 +69,11 @@
         <button class="ctl" data-action="power-up" title="More power">▲</button>
       </div>
       <button id="fire-btn" data-action="fire">FIRE</button>
+      <div class="control-group">
+        <span class="label">Move</span>
+        <button class="ctl move" data-action="drive-left" title="Drive left one tank length (uses your turn)">⇠</button>
+        <button class="ctl move" data-action="drive-right" title="Drive right one tank length (uses your turn)">⇢</button>
+      </div>
       <button id="mute-btn" class="ctl" title="Sound on/off">🔊</button>
     </div>
 

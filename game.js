@@ -19,6 +19,12 @@ const MAX_DAMAGE = 35;      // damage of a direct hit (3 hits wins)
 const STEP = 1 / 120;       // physics runs in small, equal time steps
 const BARREL_LENGTH = 18;
 const TANK_HIT_RADIUS = 12;
+const FALL_SAFE = 12;          // a tank can drop this many pixels without getting hurt
+const FALL_DAMAGE_PER_PX = 0.6; // damage for each extra pixel it falls
+const MAX_FALL_DAMAGE = 40;
+const DRIVE_DISTANCE = 30;     // one "tank length" when you choose to move
+const DRIVE_TIME = 0.7;        // seconds the drive takes
+const MAX_CLIMB = 45;          // the tallest step up a tank can drive
 
 const COLORS = ['#4caf50', '#e53935'];
 
@@ -408,18 +414,37 @@ function update(dt) {
       break;
 
     case 'settling': {
-      // Tanks fall down into craters
+      // Tanks fall down into craters, and a long fall hurts
       let moving = false;
       for (const t of state.tanks) {
         const g = groundUnder(t.x);
         if (t.y < g - 0.5) {
+          if (t.fallFrom == null) t.fallFrom = t.y;
           t.y = Math.min(g, t.y + 220 * dt);
           moving = true;
         } else {
           t.y = g;
+          if (t.fallFrom != null) {
+            landFromFall(t, g - t.fallFrom);
+            t.fallFrom = null;
+          }
         }
       }
       if (!moving) afterShot();
+      break;
+    }
+
+    case 'driving': {
+      const d = state.drive;
+      const tank = state.tanks[state.current];
+      d.t = Math.min(1, d.t + dt / DRIVE_TIME);
+      tank.x = d.from + (d.to - d.from) * d.t;
+      tank.y = groundUnder(tank.x);
+      if (d.t >= 1) {
+        tank.x = d.to;
+        state.drive = null;
+        state.phase = 'settling'; // then the turn passes, just like after a shot
+      }
       break;
     }
 
@@ -432,6 +457,47 @@ function update(dt) {
       }
       break;
   }
+}
+
+// Damage from falling when the ground is blown out from under a tank
+function fallDamage(drop) {
+  if (drop <= FALL_SAFE) return 0;
+  return Math.min(MAX_FALL_DAMAGE, Math.round((drop - FALL_SAFE) * FALL_DAMAGE_PER_PX));
+}
+
+function landFromFall(t, drop) {
+  const dmg = fallDamage(drop);
+  if (dmg <= 0 || t.health <= 0) return;
+  t.health = Math.max(0, t.health - dmg);
+  addText(t.x, t.y - 40, '-' + dmg + ' fall', '#ffb74d');
+  playThump(120, 50, 0.25, 0.5);
+}
+
+// =============================================================
+//  DRIVING (instead of firing, move one tank length)
+// =============================================================
+function tryDrive(dir) {
+  const t = state.tanks[state.current];
+  const to = clamp(t.x + dir * DRIVE_DISTANCE, 16, W - 16);
+  const other = state.tanks[1 - state.current];
+  let problem = null;
+  if (Math.abs(to - t.x) < 5) problem = "Can't go further!";
+  else if (Math.abs(to - other.x) < 30) problem = 'Too close!';
+  else if (groundUnder(t.x) - groundUnder(to) > MAX_CLIMB) problem = 'Too steep!';
+  if (problem) {
+    addText(t.x, t.y - 40, problem, '#ffffff');
+    return;
+  }
+  startDrive(to);
+}
+
+function startDrive(to) {
+  const t = state.tanks[state.current];
+  state.drive = { from: t.x, to, t: 0 };
+  state.phase = 'driving';
+  if (state.mode === 'online' && !t.isRemote) send('move', { to });
+  playThump(70, 55, DRIVE_TIME, 0.25); // engine rumble
+  updateControls();
 }
 
 function addText(x, y, text, color) {
@@ -739,6 +805,8 @@ function doAction(action, big) {
   if (action === 'power-up') t.power = clamp(t.power + step, 5, 100);
   if (action === 'power-down') t.power = clamp(t.power - step, 5, 100);
   if (action === 'fire') fire();
+  else if (action === 'drive-left') tryDrive(-1);
+  else if (action === 'drive-right') tryDrive(1);
   else if (state.mode === 'online') sendAimSoon();
   updateControls();
 }
@@ -760,6 +828,7 @@ function updateControls() {
   if (state.phase === 'gameover') label = 'Game over';
   else if (t.isAI) label = 'Computer is aiming…';
   else if (t.isRemote && state.phase === 'aiming') label = online.friendHere ? 'Friend is aiming…' : 'Waiting for your friend…';
+  else if (state.phase === 'driving') label = 'Driving…';
   else if (state.phase !== 'aiming') label = 'Fire!';
   else label = t.name === 'You' ? 'Your turn' : `${t.name}'s turn`;
   turnLabel.textContent = label;
@@ -782,7 +851,7 @@ actionButtons.forEach((btn) => {
     ensureAudio();
     const action = btn.dataset.action;
     doAction(action, false);
-    if (action === 'fire') return;
+    if (action === 'fire' || action.startsWith('drive')) return; // one press = one shot or one move
     holdTimer = setTimeout(() => {
       repeatTimer = setInterval(() => doAction(action, false), 45);
     }, 350);
@@ -801,11 +870,15 @@ document.addEventListener('keydown', (e) => {
     ArrowDown: 'power-down',
     ' ': 'fire',
     Enter: 'fire',
+    a: 'drive-left',
+    A: 'drive-left',
+    d: 'drive-right',
+    D: 'drive-right',
   };
   const action = keys[e.key];
   if (!action) return;
   e.preventDefault();
-  if ((action === 'fire') && e.repeat) return; // no machine-gun firing by holding Space
+  if ((action === 'fire' || action.startsWith('drive')) && e.repeat) return; // no repeats by holding a key
   ensureAudio();
   doAction(action, e.shiftKey);
 });
@@ -967,6 +1040,12 @@ function connect(code, role) {
     .on('broadcast', { event: 'start' }, ({ payload }) => receiveStart(payload))
     .on('broadcast', { event: 'aim' }, ({ payload }) => receiveAim(payload))
     .on('broadcast', { event: 'fire' }, ({ payload }) => receiveFire(payload))
+    .on('broadcast', { event: 'move' }, ({ payload }) => {
+      const t = state.tanks[state.current];
+      if (state.mode !== 'online' || state.phase !== 'aiming' || !t || !t.isRemote) return;
+      if (typeof payload.to !== 'number') return;
+      startDrive(clamp(payload.to, 16, W - 16));
+    })
     .on('broadcast', { event: 'sync' }, ({ payload }) => receiveSync(payload))
     .on('broadcast', { event: 'chat' }, ({ payload }) => {
       if (!payload || typeof payload.text !== 'string' || !payload.text.trim()) return;
@@ -1045,7 +1124,7 @@ function receiveFire(p) {
 function receiveSync(p) {
   if (state.mode !== 'online' || state.phase === 'gameover') return;
   // Our copy of the shell is still flying: use the result once it lands
-  if (['flying', 'exploding', 'settling', 'waiting'].includes(state.phase)) online.pendingSync = p;
+  if (['flying', 'exploding', 'settling', 'waiting', 'driving'].includes(state.phase)) online.pendingSync = p;
   else applySync(p);
 }
 

@@ -11,8 +11,8 @@ An original side-view artillery game. Two tanks sit on rolling hills and take tu
 ## How the game works (as Larry designed it, 2026-12-14)
 - **View:** Side view. Rolling hills are made fresh for each game.
 - **Modes:** A start menu offers **1 Player (vs Computer)**, **2 Players** (taking turns at one computer) or **Online** (two computers). Online: one player clicks *Host a game* and gets a 4-letter code; the other types the code and clicks *Join*. The host is the left tank. A chat box under the controls lets the two players type messages to each other.
-- **Controls:** Left/Right arrows tilt the barrel, Up/Down change power, and Space or Enter fires. Hold Shift for steps of 5. On-screen buttons do the same thing, and you can hold them down.
-- **Features:** Wind changes each turn, explosions carve craters (tanks fall into them), each tank has 100 health (a direct hit does 35, so about 3 hits wins), and the browser makes its own sound effects, with a mute button.
+- **Controls:** Left/Right arrows tilt the barrel, Up/Down change power, and Space or Enter fires. Hold Shift for steps of 5. Instead of firing, a player can **move** one tank length left or right (Move ⇠ ⇢ buttons or the A / D keys); this uses up the turn. A tank can't drive off the edge, into the other tank, or up a step taller than `MAX_CLIMB`. On-screen buttons do the same thing, and you can hold them down.
+- **Features:** Wind changes each turn, explosions carve craters (tanks fall into them, and a fall of more than `FALL_SAFE` pixels causes fall damage: 0.6 per extra pixel, up to 40), each tank has 100 health (a direct hit does 35, so about 3 hits wins), and the browser makes its own sound effects, with a mute button.
 - **Computer player:** It tests many shots "in its head", picks the best one, then adds some wobble. It gets more accurate with every shot.
 
 ## Files
@@ -23,11 +23,11 @@ An original side-view artillery game. Two tanks sit on rolling hills and take tu
 | `game.js` | All the game logic: ground, tanks, shooting, computer player, drawing, sound, online play |
 | `.claude/serve.js` | A tiny local web server for testing (started from `.claude/launch.json`) |
 
-Settings that are easy to tweak sit at the top of `game.js`: `GRAVITY`, `WIND_FORCE`, `BLAST_RADIUS`, `MAX_DAMAGE` and others.
+Settings that are easy to tweak sit at the top of `game.js`: `GRAVITY`, `WIND_FORCE`, `BLAST_RADIUS`, `MAX_DAMAGE`, `FALL_SAFE`, `FALL_DAMAGE_PER_PX`, `DRIVE_DISTANCE`, `MAX_CLIMB` and others.
 
 **To play:** double-click `index.html` to open it in a web browser. 1- and 2-player modes need no internet; Online mode does.
 
-**How online play works:** both computers join a Supabase Realtime *broadcast channel* named `tankwars-<CODE>`. It reuses the Solitaire Supabase project (same URL and public key) and needs no database tables. Messages: `hello` (guest asks to join), `start` (full battlefield), `aim`, `fire`, `chat` (a typed message, up to 200 characters, always shown as plain text), and `sync` (after a shot lands, the shooter sends the resulting ground, health, wind and whose turn it is, so both screens stay identical). Note: a browser pauses games in background tabs, so a shot only finishes when the shooter's window is visible.
+**How online play works:** both computers join a Supabase Realtime *broadcast channel* named `tankwars-<CODE>`. It reuses the Solitaire Supabase project (same URL and public key) and needs no database tables. Messages: `hello` (guest asks to join), `start` (full battlefield), `aim`, `fire`, `move` (drive instead of firing), `chat` (a typed message, up to 200 characters, always shown as plain text), and `sync` (after a shot lands, the shooter sends the resulting ground, health, wind and whose turn it is, so both screens stay identical). Note: a browser pauses games in background tabs, so a shot only finishes when the shooter's window is visible.
 
 ---
 
