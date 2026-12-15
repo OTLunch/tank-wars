@@ -23,7 +23,7 @@ const MAX_FALL_DAMAGE = 40;
 const DRIVE_DISTANCE = 30;     // one "tank length" when you choose to move
 const DRIVE_TIME = 0.7;        // seconds the drive takes
 const MAX_CLIMB = 45;          // the tallest step up a tank can drive
-const TURN_TIME = 30;          // seconds each player has to shoot or move
+const TURN_TIME = 45;          // seconds each player has to shoot or move
 const MAX_TIMEOUTS = 2;        // run out of time this many turns in a row and you lose
 
 const COLORS = ['#4caf50', '#e53935'];
@@ -437,6 +437,14 @@ function isBuried(t) {
 // =============================================================
 //  THE TURN TIMER
 // =============================================================
+// A chat message (from either player) starts the clock over, so talking never costs a turn
+function restartTurnClock() {
+  if (state.phase !== 'aiming' || state.turnEnds == null) return;
+  state.turnEnds = performance.now() + TURN_TIME * 1000;
+  state.lastBeep = null;
+  showTimer();
+}
+
 function secondsLeft() {
   if (state.phase !== 'aiming' || state.turnEnds == null) return null;
   return Math.max(0, (state.turnEnds - performance.now()) / 1000);
@@ -1230,6 +1238,7 @@ document.getElementById('chat-form').addEventListener('submit', (e) => {
   if (!text || !online.channel) return;
   send('chat', { text });
   addChat('You', text, COLORS[online.me]);
+  restartTurnClock();
   chatInput.value = '';
 });
 
@@ -1322,6 +1331,7 @@ function connect(code, role) {
       if (!payload || typeof payload.text !== 'string' || !payload.text.trim()) return;
       showChat();
       addChat('Friend', payload.text.slice(0, 200), COLORS[1 - online.me]);
+      restartTurnClock();
       playThump(900, 700, 0.12, 0.15); // little "ding" for a new message
     })
     .on('presence', { event: 'sync' }, () => {
