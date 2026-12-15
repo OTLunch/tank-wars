@@ -27,6 +27,7 @@ const TURN_TIME = 45;          // seconds each player has to shoot or move
 const MAX_TIMEOUTS = 2;        // run out of time this many turns in a row and you lose
 
 const COLORS = ['#4caf50', '#e53935'];
+const MAX_HEALTH = 100;
 
 // ---------- Weapons ----------
 // ammo: how many each tank gets per game (Infinity = never runs out)
@@ -38,8 +39,11 @@ const WEAPONS = {
   digger:  { id: 'digger',  name: 'Digger',     ammo: 2, blast: 16, damage: 12, size: 3.5 },
   dirt:    { id: 'dirt',    name: 'Dirt Bomb',  ammo: 2, blast: 42, damage: 0, size: 4.5 },
   bouncer: { id: 'bouncer', name: 'Bouncer',    ammo: 2, blast: 30, damage: 32, size: 4, bounces: 2 },
+  // Firebomb: small hit, then the tank burns for burnTurns of its turns,
+  // losing burnDamage % of its full health at the start of each one
+  fire:    { id: 'fire',    name: 'Firebomb',   ammo: 2, blast: 30, damage: 10, size: 4, burnTurns: 5, burnDamage: 10 },
 };
-const WEAPON_ORDER = ['shell', 'bertha', 'triple', 'digger', 'dirt', 'bouncer'];
+const WEAPON_ORDER = ['shell', 'bertha', 'triple', 'digger', 'dirt', 'bouncer', 'fire'];
 
 function startingAmmo() {
   const ammo = {};
@@ -186,7 +190,8 @@ function makeTanks(x1, x2) {
     y: groundUnder(x),
     angle: i === 0 ? 45 : 135,
     power: 55,
-    health: 100,
+    health: MAX_HEALTH,
+    burning: 0,          // turns of burning left (from a Firebomb)
     weapon: 'shell',
     ammo: startingAmmo(),
     lastWind: null,      // the wind when this tank last fired
@@ -347,6 +352,10 @@ function explode(x, y, direct, w, safeTank = -1) {
     if (dmg > 0 && t.health > 0) {
       t.health = Math.max(0, t.health - dmg);
       addText(t.x, t.y - 40, '-' + dmg, '#ffeb3b');
+      if (w.burnTurns) {
+        t.burning = w.burnTurns; // a new hit starts the 5 turns over
+        addText(t.x, t.y - 62, 'On fire!', '#ff7043');
+      }
     }
   });
   if (direct && w.damage > 0) addText(x, y - 70, 'Direct hit!', '#ffffff');
@@ -358,6 +367,7 @@ function explode(x, y, direct, w, safeTank = -1) {
 
   // Flying dirt and sparks
   const dirtOnly = w.id === 'dirt' || w.id === 'digger';
+  const sparkColor = w.id === 'fire' ? '#ff5722' : '#ffb300';
   const count = Math.round(20 + w.blast);
   for (let i = 0; i < count; i++) {
     const a = rand(0, Math.PI * 2);
@@ -368,7 +378,7 @@ function explode(x, y, direct, w, safeTank = -1) {
       vy: Math.sin(a) * sp - 120,
       life: rand(0.5, 1.1),
       age: 0,
-      color: dirtOnly || Math.random() < 0.5 ? '#6d4c2f' : '#ffb300',
+      color: dirtOnly || Math.random() < 0.5 ? '#6d4c2f' : sparkColor,
       size: rand(2, 4),
     });
   }
@@ -493,10 +503,28 @@ function showTimeUp(i) {
 
 setInterval(checkTurnTimer, 250);
 
+// A burning tank loses health at the start of each of its turns
+function burnTick(i) {
+  const t = state.tanks[i];
+  if (!t.burning || t.health <= 0) return;
+  const dmg = Math.round(MAX_HEALTH * WEAPONS.fire.burnDamage / 100);
+  t.health = Math.max(0, t.health - dmg);
+  t.burning--;
+  showBurn(i, dmg);
+}
+
+function showBurn(i, dmg) {
+  const t = state.tanks[i];
+  addText(t.x, t.y - 40, '-' + dmg + ' burn', '#ff7043');
+  if (!t.burning) addText(t.x, t.y - 62, 'Fire out', '#bdbdbd');
+  playNoise(0.5, 900, 0.25);
+}
+
 // After everything has landed: is the game over, or next player's turn?
 function afterShot() {
   if (state.mode === 'online') return onlineAfterShot();
   state.turnEnds = null;
+  if (!state.tanks.some((t) => t.health <= 0)) burnTick(1 - state.current); // next player burns
   const dead = state.tanks.filter((t) => t.health <= 0);
   if (dead.length > 0) {
     state.phase = 'waiting';
@@ -544,6 +572,7 @@ function planComputerShot(tank) {
   tank.weapon = 'shell';
   if (ammoLeft(tank, 'bertha') > 0 && Math.random() < 0.4) tank.weapon = 'bertha';
   else if (ammoLeft(tank, 'triple') > 0 && Math.random() < 0.4) tank.weapon = 'triple';
+  else if (ammoLeft(tank, 'fire') > 0 && !target.burning && Math.random() < 0.35) tank.weapon = 'fire';
   else if (ammoLeft(tank, 'digger') > 0 && Math.random() < 0.2) tank.weapon = 'digger';
 
   let best = { angle: shootLeft ? 135 : 45, power: 60, score: Infinity };
@@ -599,7 +628,7 @@ function update(dt) {
   // Particles and floating text always move
   for (const p of state.particles) {
     p.age += dt;
-    p.vy += GRAVITY * dt;
+    if (!p.smoke) p.vy += GRAVITY * dt; // smoke drifts up instead of falling
     p.x += p.vx * dt;
     p.y += p.vy * dt;
   }
@@ -748,6 +777,7 @@ function draw() {
   state.tanks.forEach((t, i) => drawTank(t, i));
   drawTerrain(); // drawn after the tanks, so dirt can cover a buried tank
   drawTrails();
+  state.tanks.forEach((t) => drawFlames(t));
   state.tanks.forEach((t, i) => drawTurnArrow(t, i));
   drawShells();
   drawExplosions();
@@ -849,6 +879,33 @@ function drawTurnArrow(t, i) {
   ctx.fill();
 }
 
+// Flickering flames and smoke on a burning tank
+function drawFlames(t) {
+  if (!t.burning || t.health <= 0) return;
+  const time = state.time;
+  for (let k = 0; k < 4; k++) {
+    const fx = t.x - 10 + k * 7;
+    const flick = Math.sin(time * 14 + k * 1.7) * 3 + Math.sin(time * 23 + k) * 2;
+    const h = 14 + flick + (k % 2) * 4;
+    const base = t.y - 10;
+    const g = ctx.createLinearGradient(fx, base, fx, base - h);
+    g.addColorStop(0, 'rgba(255,80,0,0.95)');
+    g.addColorStop(0.6, 'rgba(255,170,0,0.85)');
+    g.addColorStop(1, 'rgba(255,240,120,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(fx - 4, base);
+    ctx.quadraticCurveTo(fx - 4, base - h * 0.6, fx + Math.sin(time * 9 + k) * 2, base - h);
+    ctx.quadraticCurveTo(fx + 4, base - h * 0.6, fx + 4, base);
+    ctx.closePath();
+    ctx.fill();
+  }
+  // A puff of smoke now and then
+  if (Math.random() < 0.15) {
+    state.particles.push({ x: t.x + rand(-8, 8), y: t.y - 24, vx: rand(-10, 10), vy: rand(-40, -25), age: 0, life: 1.2, color: 'rgba(60,60,60,0.5)', size: rand(3, 6), smoke: true });
+  }
+}
+
 function drawShells() {
   for (const s of state.shells) {
     const w = WEAPONS[s.weapon] || WEAPONS.shell;
@@ -863,7 +920,7 @@ function drawShells() {
       ctx.fill();
       continue;
     }
-    ctx.fillStyle = w.id === 'dirt' ? '#6d4c2f' : w.id === 'bouncer' ? '#2f6db5' : '#111';
+    ctx.fillStyle = w.id === 'dirt' ? '#6d4c2f' : w.id === 'bouncer' ? '#2f6db5' : w.id === 'fire' ? '#ff5722' : '#111';
     ctx.beginPath();
     ctx.arc(s.x, s.y, w.size, 0, Math.PI * 2);
     ctx.fill();
@@ -921,14 +978,26 @@ function drawHud() {
     ctx.textAlign = i === 0 ? 'left' : 'right';
     ctx.font = 'bold 16px Segoe UI, Arial';
     ctx.fillStyle = t.color;
-    ctx.fillText(t.name, i === 0 ? x : x + w, y + 12);
+    ctx.fillText(t.name + (t.burning > 0 && t.health > 0 ? '  🔥' + t.burning : ''), i === 0 ? x : x + w, y + 12);
+    const pct = clamp(t.health / MAX_HEALTH, 0, 1);
     ctx.fillStyle = 'rgba(0,0,0,0.45)';
-    ctx.fillRect(x, y + 20, w, 12);
-    ctx.fillStyle = t.health > 50 ? '#66bb6a' : t.health > 25 ? '#ffca28' : '#ef5350';
-    ctx.fillRect(x, y + 20, (w * t.health) / 100, 12);
+    ctx.fillRect(x, y + 18, w, 16);
+    ctx.fillStyle = pct > 0.5 ? '#66bb6a' : pct > 0.25 ? '#ffca28' : '#ef5350';
+    ctx.fillRect(x, y + 18, w * pct, 16);
     ctx.strokeStyle = 'rgba(255,255,255,0.6)';
     ctx.lineWidth = 1;
-    ctx.strokeRect(x + 0.5, y + 20.5, w - 1, 11);
+    ctx.strokeRect(x + 0.5, y + 18.5, w - 1, 15);
+    // Health as numbers, e.g. 64/100
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 12px Segoe UI, Arial';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(0,0,0,0.7)';
+    const hp = Math.ceil(Math.max(0, t.health)) + '/' + MAX_HEALTH;
+    ctx.strokeText(hp, x + w / 2, y + 30);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(hp, x + w / 2, y + 30);
+    ctx.restore();
     // The wind on this player's last shot
     ctx.font = '14px Segoe UI, Arial';
     ctx.fillStyle = 'rgba(255,255,255,0.85)';
@@ -1267,7 +1336,7 @@ function snapshot() {
   return {
     terrain: Array.from(state.terrain, (v) => Math.round(v * 10) / 10),
     tanks: state.tanks.map((t) => ({
-      x: t.x, y: t.y, health: t.health, angle: t.angle, power: t.power, weapon: t.weapon, ammo: { ...t.ammo }, lastWind: t.lastWind, timeouts: t.timeouts, forfeited: t.forfeited,
+      x: t.x, y: t.y, health: t.health, angle: t.angle, power: t.power, weapon: t.weapon, ammo: { ...t.ammo }, lastWind: t.lastWind, timeouts: t.timeouts, forfeited: t.forfeited, burning: t.burning,
     })),
     wind: state.wind,
     current: state.current,
@@ -1414,8 +1483,11 @@ function receiveSync(p) {
 function applySync(p) {
   // Did my friend run out of time? Show it here too
   const timedOut = p.tanks.findIndex((d, i) => d.timeouts > state.tanks[i].timeouts);
+  // Did a tank burn as the turn passed? (burning went down by one)
+  const burned = p.tanks.map((d, i) => state.tanks[i].burning > 0 && d.burning === state.tanks[i].burning - 1 ? Math.round(state.tanks[i].health - d.health) : 0);
   applySnapshot(p);
   if (timedOut >= 0) showTimeUp(timedOut);
+  burned.forEach((dmg, i) => { if (dmg > 0) showBurn(i, dmg); });
   if (state.tanks.some((t) => t.health <= 0)) wait(1.0, showGameOver);
   else startTurn();
 }
@@ -1424,10 +1496,12 @@ function applySync(p) {
 function onlineAfterShot(iDecide = !state.tanks[state.current].isRemote) {
   if (iDecide) {
     // My shot: I decide what happens next and tell my friend
-    const over = state.tanks.some((t) => t.health <= 0);
+    let over = state.tanks.some((t) => t.health <= 0);
     if (!over) {
       state.current = 1 - state.current;
       state.wind = clamp(state.wind + randInt(-3, 3), -MAX_WIND, MAX_WIND);
+      burnTick(state.current);
+      over = state.tanks.some((t) => t.health <= 0);
     }
     const snap = snapshot();
     applySnapshot(snap); // use the exact same numbers we sent, so both screens match

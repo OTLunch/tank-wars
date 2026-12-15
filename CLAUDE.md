@@ -13,7 +13,7 @@ An original side-view artillery game. Two tanks sit on rolling hills and take tu
 - **Modes:** A start menu offers **1 Player (vs Computer)**, **2 Players** (taking turns at one computer) or **Online** (two computers). Online: one player clicks *Host a game* and gets a 4-letter code; the other types the code and clicks *Join*. The host is the left tank. A chat box under the controls lets the two players type messages to each other.
 - **Controls:** Left/Right arrows tilt the barrel, Up/Down change power, and Space or Enter fires. Hold Shift for steps of 5. Instead of firing, a player can **move** one tank length left or right (Move ⇠ ⇢ buttons or the A / D keys); this uses up the turn. A tank can't drive off the edge, into the other tank, or up a step taller than `MAX_CLIMB`. On-screen buttons do the same thing, and you can hold them down.
 - **Turn timer (added 2026-12-14):** each person has `TURN_TIME` (45) seconds to shoot or move (a chat message from either player restarts the clock); a countdown shows in the control bar and ticks in the last 5 seconds. Run out and the turn passes. Run out `MAX_TIMEOUTS` (2) turns in a row and you lose the game. The computer player has no timer. Online, the player's own computer decides; if the friend has left, the other computer decides for them 5 seconds later. Timeouts travel in the `sync` snapshot.
-- **Features:** Wind changes each turn (each player sees the wind from their own last shot, under their health bar and in the control bar), explosions carve craters (tanks fall into them, and a fall of more than `FALL_SAFE` pixels causes fall damage: 0.6 per extra pixel, up to 40), each tank has 100 health (a direct hit does 35, so about 3 hits wins), and the browser makes its own sound effects, with a mute button.
+- **Features:** Wind changes each turn (each player sees the wind from their own last shot, under their health bar and in the control bar), explosions carve craters (tanks fall into them, and a fall of more than `FALL_SAFE` pixels causes fall damage: 0.6 per extra pixel, up to 40), each tank has 100 health (`MAX_HEALTH`; the bars show it as numbers, like 64/100) (a direct hit does 35, so about 3 hits wins), and the browser makes its own sound effects, with a mute button.
 - **Weapons (added 2026-12-14):** switch with the weapon button or the W key. Each tank gets the same ammo every game; nothing is paid.
   - **Shell** (unlimited): normal blast.
   - **Big Bertha** ×2: huge blast and crater (often adds fall damage).
@@ -21,8 +21,9 @@ An original side-view artillery game. Two tanks sit on rolling hills and take tu
   - **Digger** ×2: little damage, but digs a deep hole right under a nearby tank so it falls (fall damage).
   - **Dirt Bomb** ×2: no damage; piles up a mound. A tank covered by dirt is **buried**; pressing FIRE spends its whole turn digging out: no shell flies and no ammo is used (`digOut()` in game.js). It can also try to drive out. Either way it loses a turn.
   - **Bouncer** ×2: bounces off the hills twice before exploding.
+  - **Firebomb** ×2 (added 2026-12-14): a small hit (10) that sets any tank it damages **on fire**. A burning tank loses 10% of its full health at the start of each of its next 5 turns, shows flames, and has 🔥 and the turns left by its name. A new hit starts the 5 turns over. The burn happens on the computer that passes the turn and travels in the `sync` snapshot.
   Weapon stats live in the `WEAPONS` list near the top of `game.js` (ammo, blast size, damage).
-- **Computer player:** It tests many shots "in its head", picks the best one, then adds some wobble. It gets more accurate with every shot. It also picks weapons: sometimes Big Bertha, Triple Shot or the Digger while it has ammo.
+- **Computer player:** It tests many shots "in its head", picks the best one, then adds some wobble. It gets more accurate with every shot. It also picks weapons: sometimes Big Bertha, Triple Shot, the Firebomb (never while you're already burning) or the Digger while it has ammo.
 
 ## Files
 | File | What it does |
@@ -58,7 +59,7 @@ Settings that are easy to tweak sit at the top of `game.js`: `GRAVITY`, `WIND_FO
 - [ ] Share the link
 
 ### Ideas for later
-- More weapons (wind rider, repair kit)
+- More weapons (wind rider, repair kit; a repair kit could also put out a fire)
 - A "friend left" message for online games
 - Computer difficulty levels (easy / medium / hard)
 - Tanks that can drive a short distance each turn
