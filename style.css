@@ -132,6 +132,8 @@ canvas {
 }
 
 .control-group { display: flex; align-items: center; gap: 6px; }
+.aim-stack { display: flex; flex-direction: column; gap: 8px; }
+.aim-stack .label { width: 44px; text-align: right; } /* same width, so the buttons line up */
 .label { opacity: 0.7; font-size: 14px; }
 .value { min-width: 64px; text-align: center; font-size: 18px; font-weight: bold; }
 

@@ -57,17 +57,20 @@
 
     <div id="controls">
       <div id="turn-label">&nbsp;</div>
-      <div class="control-group">
-        <span class="label">Angle</span>
-        <button class="ctl" data-action="angle-left" title="Tilt left">◀</button>
-        <span class="value" id="angle-value">45°</span>
-        <button class="ctl" data-action="angle-right" title="Tilt right">▶</button>
-      </div>
-      <div class="control-group">
-        <span class="label">Power</span>
-        <button class="ctl" data-action="power-down" title="Less power">▼</button>
-        <span class="value" id="power-value">50</span>
-        <button class="ctl" data-action="power-up" title="More power">▲</button>
+      <!-- Angle and Power, stacked one above the other -->
+      <div class="aim-stack">
+        <div class="control-group">
+          <span class="label">Angle</span>
+          <button class="ctl" data-action="angle-left" title="Tilt left">◀</button>
+          <span class="value" id="angle-value">45°</span>
+          <button class="ctl" data-action="angle-right" title="Tilt right">▶</button>
+        </div>
+        <div class="control-group">
+          <span class="label">Power</span>
+          <button class="ctl" data-action="power-down" title="Less power">▼</button>
+          <span class="value" id="power-value">50</span>
+          <button class="ctl" data-action="power-up" title="More power">▲</button>
+        </div>
       </div>
       <button id="weapon-btn" data-action="weapon" title="Switch weapon (W key)">Shell</button>
       <button id="fire-btn" data-action="fire">FIRE</button>
