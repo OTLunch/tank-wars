@@ -163,6 +163,20 @@ canvas {
   box-shadow: 0 4px 0 #8f2a1b;
   touch-action: manipulation;
 }
+#weapon-btn {
+  height: 48px;
+  min-width: 150px;
+  padding: 0 14px;
+  font-size: 16px;
+  font-weight: bold;
+  border: 2px solid #ffd166;
+  border-radius: 8px;
+  background: #2a2f3a;
+  color: #ffd166;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+#weapon-btn:hover { background: #343b49; }
 #fire-btn:active { transform: translateY(3px); box-shadow: 0 1px 0 #8f2a1b; }
 
 /* ---------- Chat box (online games) ---------- */

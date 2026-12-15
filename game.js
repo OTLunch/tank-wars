@@ -14,8 +14,6 @@ const GRAVITY = 300;        // how fast shells fall
 const POWER_SCALE = 6.5;    // power 100 = 650 pixels per second
 const WIND_FORCE = 8;       // how hard each point of wind pushes
 const MAX_WIND = 10;
-const BLAST_RADIUS = 32;    // size of the explosion / crater
-const MAX_DAMAGE = 35;      // damage of a direct hit (3 hits wins)
 const STEP = 1 / 120;       // physics runs in small, equal time steps
 const BARREL_LENGTH = 18;
 const TANK_HIT_RADIUS = 12;
@@ -28,6 +26,44 @@ const MAX_CLIMB = 45;          // the tallest step up a tank can drive
 
 const COLORS = ['#4caf50', '#e53935'];
 
+// ---------- Weapons ----------
+// ammo: how many each tank gets per game (Infinity = never runs out)
+// blast: size of the explosion   damage: damage of a direct hit
+const WEAPONS = {
+  shell:   { id: 'shell',   name: 'Shell',      ammo: Infinity, blast: 32, damage: 35, size: 3.5 },
+  bertha:  { id: 'bertha',  name: 'Big Bertha', ammo: 2, blast: 56, damage: 50, size: 6 },
+  triple:  { id: 'triple',  name: 'Triple Shot', ammo: 2, blast: 24, damage: 22, size: 3, count: 3, spread: 5 },
+  digger:  { id: 'digger',  name: 'Digger',     ammo: 2, blast: 16, damage: 12, size: 3.5 },
+  dirt:    { id: 'dirt',    name: 'Dirt Bomb',  ammo: 2, blast: 42, damage: 0, size: 4.5 },
+  bouncer: { id: 'bouncer', name: 'Bouncer',    ammo: 2, blast: 30, damage: 32, size: 4, bounces: 2 },
+};
+const WEAPON_ORDER = ['shell', 'bertha', 'triple', 'digger', 'dirt', 'bouncer'];
+
+function startingAmmo() {
+  const ammo = {};
+  WEAPON_ORDER.forEach((id) => {
+    if (WEAPONS[id].ammo !== Infinity) ammo[id] = WEAPONS[id].ammo;
+  });
+  return ammo;
+}
+
+function ammoLeft(tank, id) {
+  if (!WEAPONS[id]) return 0;
+  return WEAPONS[id].ammo === Infinity ? Infinity : tank.ammo[id] || 0;
+}
+
+// Switch to the next weapon that still has ammo
+function nextWeapon(tank) {
+  let i = WEAPON_ORDER.indexOf(tank.weapon);
+  for (let n = 0; n < WEAPON_ORDER.length; n++) {
+    i = (i + 1) % WEAPON_ORDER.length;
+    if (ammoLeft(tank, WEAPON_ORDER[i]) > 0) {
+      tank.weapon = WEAPON_ORDER[i];
+      return;
+    }
+  }
+}
+
 // ---------- Everything that changes while playing ----------
 const state = {
   mode: null,          // '1p' or '2p'
@@ -36,10 +72,10 @@ const state = {
   tanks: [],
   current: 0,          // whose turn it is (0 or 1)
   wind: 0,
-  shell: null,
+  shells: [],          // shells in the air (Triple Shot has 3)
   stepCount: 0,
   accumulator: 0,
-  explosion: null,
+  explosions: [],
   particles: [],
   texts: [],           // floating "-35" style numbers
   trails: [[], []],    // dotted line of each player's last shot
@@ -94,8 +130,9 @@ function groundUnder(x) {
   return top;
 }
 
-// Carve a round hole in the ground
-function makeCrater(cx, cy, r) {
+// Carve a round hole in the ground.
+// throughDirt: also clear the dirt above the hole (a buried tank digging out)
+function makeCrater(cx, cy, r, throughDirt = false) {
   const t = state.terrain;
   for (let x = Math.floor(cx - r); x <= Math.ceil(cx + r); x++) {
     if (x < 0 || x >= W) continue;
@@ -104,7 +141,7 @@ function makeCrater(cx, cy, r) {
     const dy = Math.sqrt(r * r - dx * dx);
     const top = cy - dy;
     const bottom = cy + dy;
-    if (top <= t[x] && bottom > t[x]) t[x] = Math.min(bottom, H - 4);
+    if ((top <= t[x] || throughDirt) && bottom > t[x]) t[x] = Math.min(bottom, H - 4);
   }
 }
 
@@ -148,14 +185,16 @@ function makeTanks(x1, x2) {
     angle: i === 0 ? 45 : 135,
     power: 55,
     health: 100,
+    weapon: 'shell',
+    ammo: startingAmmo(),
     isAI: mode === '1p' && i === 1,
     isRemote: mode === 'online' && i !== online.me, // the friend on the other computer
   }));
 }
 
 function resetEffects() {
-  state.shell = null;
-  state.explosion = null;
+  state.shells = [];
+  state.explosions = [];
   state.particles = [];
   state.texts = [];
   state.trails = [[], []];
@@ -188,7 +227,8 @@ function barrelTip(tank) {
   };
 }
 
-function makeShell(tank, angle, power, ownerIndex) {
+function makeShell(tank, angle, power, ownerIndex, weaponId) {
+  const w = WEAPONS[weaponId] || WEAPONS.shell;
   const a = toRad(angle);
   const tip = barrelTip({ ...tank, angle });
   return {
@@ -198,6 +238,8 @@ function makeShell(tank, angle, power, ownerIndex) {
     vy: -Math.sin(a) * power * POWER_SCALE,
     age: 0,
     owner: ownerIndex,
+    weapon: w.id,
+    bounces: w.bounces || 0,
   };
 }
 
@@ -222,67 +264,140 @@ function stepShell(s, wind) {
   }
 
   if (s.x >= 0 && s.x < W && s.y >= state.terrain[Math.floor(s.x)]) {
+    if (s.bounces > 0) {
+      bounceOffGround(s);
+      return null;
+    }
     return { type: 'ground', x: s.x, y: s.y };
   }
   return null;
 }
 
+// The Bouncer: reflect off the slope of the hill and lose some speed
+function bounceOffGround(s) {
+  const t = state.terrain;
+  const xi = clamp(Math.floor(s.x), 2, W - 3);
+  const slope = (t[xi + 2] - t[xi - 2]) / 4;
+  const len = Math.hypot(slope, 1);
+  const nx = slope / len;
+  const ny = -1 / len; // points up, out of the ground
+  const dot = s.vx * nx + s.vy * ny;
+  s.vx = (s.vx - 2 * dot * nx) * 0.65;
+  s.vy = (s.vy - 2 * dot * ny) * 0.65;
+  s.y = t[xi] - 2;
+  s.bounces--;
+  s.justBounced = true;
+}
+
 function fire() {
   if (state.phase !== 'aiming') return;
   const tank = state.tanks[state.current];
-  state.shell = makeShell(tank, tank.angle, tank.power, state.current);
+  if (ammoLeft(tank, tank.weapon) <= 0) tank.weapon = 'shell';
+  const w = WEAPONS[tank.weapon];
+  if (w.ammo !== Infinity) tank.ammo[w.id]--;
+
+  // Triple shot fires a fan of 3 shells; everything else fires 1
+  const angles = w.count === 3 ? [tank.angle - w.spread, tank.angle, tank.angle + w.spread] : [tank.angle];
+  const buried = isBuried(tank);
+  state.shells = angles.map((a) => ({ ...makeShell(tank, a, tank.power, state.current, w.id), fromBuried: buried }));
   state.trails[state.current] = [];
   state.stepCount = 0;
   state.accumulator = 0;
   state.phase = 'flying';
   if (tank.isAI) state.aiShots++;
-  if (state.mode === 'online' && !tank.isRemote) send('fire', { angle: tank.angle, power: tank.power });
-  playFire();
+  if (state.mode === 'online' && !tank.isRemote) {
+    send('fire', { angle: tank.angle, power: tank.power, weapon: w.id });
+  }
+  playFire(w.id === 'bertha' ? 1.4 : 1);
+  if (ammoLeft(tank, tank.weapon) <= 0) tank.weapon = 'shell'; // out of that weapon
   updateControls();
 }
 
-function handleImpact(hit) {
-  state.shell = null;
+function handleImpact(s, hit) {
   if (hit.type === 'off') {
     addText(clamp(hit.x, 40, W - 40), 80, 'Miss!', '#ffffff');
-    wait(0.6, afterShot);
     return;
   }
-  explode(hit.x, hit.y, hit.type === 'tank');
+  explode(hit.x, hit.y, hit.type === 'tank', WEAPONS[s.weapon] || WEAPONS.shell, s.fromBuried ? s.owner : -1);
 }
 
-function explode(x, y, direct) {
-  makeCrater(x, y, BLAST_RADIUS);
+function explode(x, y, direct, w, safeTank = -1) {
+  w = w || WEAPONS.shell;
+  if (w.id === 'digger') digHole(x, y);
+  else if (w.id === 'dirt') addMound(x, y);
+  else makeCrater(x, y, w.blast, safeTank >= 0);
 
   // Damage anything close to the blast
-  state.tanks.forEach((t) => {
+  state.tanks.forEach((t, i) => {
+    if (w.damage <= 0 || i === safeTank) return; // a buried tank digging out isn't hurt
     const d = Math.hypot(x - t.x, y - (t.y - 8));
-    const dmg = Math.round(MAX_DAMAGE * clamp(1 - d / (BLAST_RADIUS + 14), 0, 1));
-    if (dmg > 0) {
+    const dmg = Math.round(w.damage * clamp(1 - d / (w.blast + 14), 0, 1));
+    if (dmg > 0 && t.health > 0) {
       t.health = Math.max(0, t.health - dmg);
       addText(t.x, t.y - 40, '-' + dmg, '#ffeb3b');
     }
   });
-  if (direct) addText(x, y - 70, 'Direct hit!', '#ffffff');
+  if (direct && w.damage > 0) addText(x, y - 70, 'Direct hit!', '#ffffff');
+  if (w.id === 'dirt') {
+    state.tanks.forEach((t) => {
+      if (isBuried(t)) addText(t.x, t.y - 60, 'Buried!', '#d7b98e');
+    });
+  }
 
   // Flying dirt and sparks
-  for (let i = 0; i < 40; i++) {
+  const dirtOnly = w.id === 'dirt' || w.id === 'digger';
+  const count = Math.round(20 + w.blast);
+  for (let i = 0; i < count; i++) {
     const a = rand(0, Math.PI * 2);
-    const sp = rand(60, 260);
+    const sp = rand(60, 200 + w.blast * 2);
     state.particles.push({
       x, y,
       vx: Math.cos(a) * sp,
       vy: Math.sin(a) * sp - 120,
       life: rand(0.5, 1.1),
       age: 0,
-      color: Math.random() < 0.5 ? '#ffb300' : '#6d4c2f',
+      color: dirtOnly || Math.random() < 0.5 ? '#6d4c2f' : '#ffb300',
       size: rand(2, 4),
     });
   }
 
-  state.explosion = { x, y, t: 0 };
-  state.phase = 'exploding';
-  playBoom();
+  state.explosions.push({ x, y, t: 0, r: w.blast, dirt: dirtOnly });
+  playBoom(w.id === 'bertha' ? 1.5 : dirtOnly ? 0.5 : 1);
+}
+
+// The Digger: a narrow, deep hole
+function digHole(cx, cy) {
+  // If it lands close to a tank, dig right under that tank
+  const near = state.tanks.find((tk) => Math.abs(tk.x - cx) < 28 && Math.abs(tk.y - cy) < 40);
+  if (near) cx = near.x;
+  const t = state.terrain;
+  const halfWidth = 17;
+  const depth = 65;
+  const top = Math.min(cy, groundUnder(cx));
+  for (let x = Math.floor(cx - halfWidth); x <= Math.ceil(cx + halfWidth); x++) {
+    if (x < 0 || x >= W) continue;
+    const k = 1 - Math.abs(x - cx) / halfWidth;
+    const bottom = top + depth * Math.min(1, k / 0.3); // steep walls, flat bottom
+    if (bottom > t[x]) t[x] = Math.min(bottom, H - 4);
+  }
+}
+
+// The Dirt Bomb: pile up a round mound of dirt
+function addMound(cx, cy) {
+  const t = state.terrain;
+  const r = 42;
+  for (let x = Math.floor(cx - r); x <= Math.ceil(cx + r); x++) {
+    if (x < 0 || x >= W) continue;
+    const dx = x - cx;
+    const top = cy - Math.sqrt(r * r - dx * dx) * 0.85;
+    t[x] = Math.max(Math.min(t[x], top), 30);
+  }
+}
+
+// A tank is buried when dirt covers the middle of it
+function isBuried(t) {
+  const xi = clamp(Math.round(t.x), 0, W - 1);
+  return state.terrain[xi] < t.y - 8;
 }
 
 // After everything has landed: is the game over, or next player's turn?
@@ -326,13 +441,19 @@ function planComputerShot(tank) {
   const me = state.tanks.indexOf(tank);
   const target = state.tanks[1 - me];
   const shootLeft = target.x < tank.x;
+  // Pick a weapon: sometimes a special one while it has ammo
+  tank.weapon = 'shell';
+  if (ammoLeft(tank, 'bertha') > 0 && Math.random() < 0.4) tank.weapon = 'bertha';
+  else if (ammoLeft(tank, 'triple') > 0 && Math.random() < 0.4) tank.weapon = 'triple';
+  else if (ammoLeft(tank, 'digger') > 0 && Math.random() < 0.2) tank.weapon = 'digger';
+
   let best = { angle: shootLeft ? 135 : 45, power: 60, score: Infinity };
 
   const aStart = shootLeft ? 95 : 15;
   const aEnd = shootLeft ? 165 : 85;
   for (let angle = aStart; angle <= aEnd; angle += 2) {
     for (let power = 15; power <= 100; power += 1.5) {
-      const s = makeShell(tank, angle, power, me);
+      const s = makeShell(tank, angle, power, me, tank.weapon);
       let hit = null;
       for (let i = 0; i < 2000 && !hit; i++) hit = stepShell(s, state.wind);
       if (!hit || hit.type === 'off') continue;
@@ -384,6 +505,8 @@ function update(dt) {
     p.y += p.vy * dt;
   }
   state.particles = state.particles.filter((p) => p.age < p.life);
+  for (const e of state.explosions) e.t += dt;
+  state.explosions = state.explosions.filter((e) => e.t < 0.5);
   for (const t of state.texts) t.age += dt;
   state.texts = state.texts.filter((t) => t.age < 1.4);
 
@@ -393,24 +516,26 @@ function update(dt) {
       break;
 
     case 'flying':
+      // Move every shell in the air; when they've all landed and the
+      // explosions have finished, let the tanks settle
       state.accumulator += dt;
-      while (state.accumulator >= STEP && state.shell) {
+      while (state.accumulator >= STEP && state.shells.length) {
         state.accumulator -= STEP;
-        const hit = stepShell(state.shell, state.wind);
         state.stepCount++;
-        if (state.stepCount % 3 === 0) {
-          state.trails[state.current].push({ x: state.shell.x, y: state.shell.y });
+        for (const s of [...state.shells]) {
+          const hit = stepShell(s, state.wind);
+          if (s.justBounced) {
+            s.justBounced = false;
+            playThump(200, 90, 0.12, 0.3);
+          }
+          if (state.stepCount % 3 === 0) state.trails[state.current].push({ x: s.x, y: s.y });
+          if (hit) {
+            state.shells.splice(state.shells.indexOf(s), 1);
+            handleImpact(s, hit);
+          }
         }
-        if (hit) handleImpact(hit);
       }
-      break;
-
-    case 'exploding':
-      state.explosion.t += dt;
-      if (state.explosion.t > 0.5) {
-        state.explosion = null;
-        state.phase = 'settling';
-      }
+      if (!state.shells.length && !state.explosions.length) state.phase = 'settling';
       break;
 
     case 'settling': {
@@ -422,6 +547,8 @@ function update(dt) {
           if (t.fallFrom == null) t.fallFrom = t.y;
           t.y = Math.min(g, t.y + 220 * dt);
           moving = true;
+        } else if (isBuried(t)) {
+          t.fallFrom = null; // stuck under the dirt until it's dug out
         } else {
           t.y = g;
           if (t.fallFrom != null) {
@@ -516,11 +643,12 @@ function draw() {
   ctx.fillStyle = sky;
   ctx.fillRect(0, 0, W, H);
 
-  drawTerrain();
-  drawTrails();
   state.tanks.forEach((t, i) => drawTank(t, i));
-  drawShell();
-  drawExplosion();
+  drawTerrain(); // drawn after the tanks, so dirt can cover a buried tank
+  drawTrails();
+  state.tanks.forEach((t, i) => drawTurnArrow(t, i));
+  drawShells();
+  drawExplosions();
   drawParticles();
   drawTexts();
   if (state.tanks.length) drawHud();
@@ -603,52 +731,61 @@ function drawTank(t, i) {
   ctx.roundRect(t.x - 14, t.y - 6, 28, 7, 3);
   ctx.fill();
 
-  // Bouncing arrow over whoever's turn it is
-  if (state.phase === 'aiming' && i === state.current) {
-    const bob = Math.sin(state.time * 5) * 4;
-    ctx.fillStyle = '#ffffff';
+}
+
+// Bouncing arrow over whoever's turn it is (above the dirt, even if buried)
+function drawTurnArrow(t, i) {
+  if (state.phase !== 'aiming' || i !== state.current || t.health <= 0) return;
+  const top = Math.min(t.y, state.terrain[clamp(Math.round(t.x), 0, W - 1)]);
+  const bob = Math.sin(state.time * 5) * 4;
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.moveTo(t.x, top - 34 + bob);
+  ctx.lineTo(t.x - 7, top - 44 + bob);
+  ctx.lineTo(t.x + 7, top - 44 + bob);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function drawShells() {
+  for (const s of state.shells) {
+    const w = WEAPONS[s.weapon] || WEAPONS.shell;
+    if (s.y < 0) {
+      // Above the screen: show a little marker at the top edge
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(s.x, 4);
+      ctx.lineTo(s.x - 6, 14);
+      ctx.lineTo(s.x + 6, 14);
+      ctx.closePath();
+      ctx.fill();
+      continue;
+    }
+    ctx.fillStyle = w.id === 'dirt' ? '#6d4c2f' : w.id === 'bouncer' ? '#2f6db5' : '#111';
     ctx.beginPath();
-    ctx.moveTo(t.x, t.y - 34 + bob);
-    ctx.lineTo(t.x - 7, t.y - 44 + bob);
-    ctx.lineTo(t.x + 7, t.y - 44 + bob);
-    ctx.closePath();
+    ctx.arc(s.x, s.y, w.size, 0, Math.PI * 2);
     ctx.fill();
   }
 }
 
-function drawShell() {
-  const s = state.shell;
-  if (!s) return;
-  if (s.y < 0) {
-    // Above the screen: show a little marker at the top edge
-    ctx.fillStyle = '#ffffff';
+function drawExplosions() {
+  for (const e of state.explosions) {
+    const k = e.t / 0.5;
+    const r = e.r * (0.4 + k * 0.9);
+    const g = ctx.createRadialGradient(e.x, e.y, 0, e.x, e.y, r);
+    if (e.dirt) {
+      g.addColorStop(0, `rgba(150,110,70,${0.9 * (1 - k)})`);
+      g.addColorStop(1, 'rgba(110,76,47,0)');
+    } else {
+      g.addColorStop(0, `rgba(255,255,220,${1 - k})`);
+      g.addColorStop(0.4, `rgba(255,170,0,${0.9 * (1 - k)})`);
+      g.addColorStop(1, 'rgba(200,40,0,0)');
+    }
+    ctx.fillStyle = g;
     ctx.beginPath();
-    ctx.moveTo(s.x, 4);
-    ctx.lineTo(s.x - 6, 14);
-    ctx.lineTo(s.x + 6, 14);
-    ctx.closePath();
+    ctx.arc(e.x, e.y, r, 0, Math.PI * 2);
     ctx.fill();
-    return;
   }
-  ctx.fillStyle = '#111';
-  ctx.beginPath();
-  ctx.arc(s.x, s.y, 3.5, 0, Math.PI * 2);
-  ctx.fill();
-}
-
-function drawExplosion() {
-  const e = state.explosion;
-  if (!e) return;
-  const k = e.t / 0.5;
-  const r = BLAST_RADIUS * (0.4 + k * 0.9);
-  const g = ctx.createRadialGradient(e.x, e.y, 0, e.x, e.y, r);
-  g.addColorStop(0, `rgba(255,255,220,${1 - k})`);
-  g.addColorStop(0.4, `rgba(255,170,0,${0.9 * (1 - k)})`);
-  g.addColorStop(1, 'rgba(200,40,0,0)');
-  ctx.fillStyle = g;
-  ctx.beginPath();
-  ctx.arc(e.x, e.y, r, 0, Math.PI * 2);
-  ctx.fill();
 }
 
 function drawParticles() {
@@ -760,14 +897,14 @@ function playThump(fromHz, toHz, duration, volume) {
   osc.stop(now + duration);
 }
 
-function playFire() {
-  playNoise(0.25, 1500, 0.35);
-  playThump(160, 50, 0.18, 0.5);
+function playFire(scale = 1) {
+  playNoise(0.25 * scale, 1500 / scale, Math.min(0.6, 0.35 * scale));
+  playThump(160 / scale, 50, 0.18 * scale, 0.5);
 }
 
-function playBoom() {
-  playNoise(1.0, 600, 0.7);
-  playThump(90, 30, 0.6, 0.8);
+function playBoom(scale = 1) {
+  playNoise(1.0 * scale, 600 / scale, Math.min(0.9, 0.7 * scale));
+  playThump(90 / scale, 30, 0.6 * scale, Math.min(1, 0.8 * scale));
 }
 
 // =============================================================
@@ -780,6 +917,7 @@ const turnLabel = document.getElementById('turn-label');
 const angleValue = document.getElementById('angle-value');
 const powerValue = document.getElementById('power-value');
 const muteBtn = document.getElementById('mute-btn');
+const weaponBtn = document.getElementById('weapon-btn');
 const actionButtons = document.querySelectorAll('#controls [data-action]');
 
 function show(el) { el.classList.remove('hidden'); }
@@ -805,6 +943,10 @@ function doAction(action, big) {
   if (action === 'power-up') t.power = clamp(t.power + step, 5, 100);
   if (action === 'power-down') t.power = clamp(t.power - step, 5, 100);
   if (action === 'fire') fire();
+  else if (action === 'weapon') {
+    nextWeapon(t);
+    if (state.mode === 'online') sendAimSoon();
+  }
   else if (action === 'drive-left') tryDrive(-1);
   else if (action === 'drive-right') tryDrive(1);
   else if (state.mode === 'online') sendAimSoon();
@@ -823,6 +965,8 @@ function updateControls() {
   if (!t) return;
   angleValue.textContent = angleText(t.angle);
   powerValue.textContent = Math.round(t.power);
+  const left = ammoLeft(t, t.weapon);
+  weaponBtn.textContent = WEAPONS[t.weapon].name + (left === Infinity ? '' : ' ×' + left);
 
   let label;
   if (state.phase === 'gameover') label = 'Game over';
@@ -851,7 +995,7 @@ actionButtons.forEach((btn) => {
     ensureAudio();
     const action = btn.dataset.action;
     doAction(action, false);
-    if (action === 'fire' || action.startsWith('drive')) return; // one press = one shot or one move
+    if (action === 'fire' || action === 'weapon' || action.startsWith('drive')) return; // one press = one action
     holdTimer = setTimeout(() => {
       repeatTimer = setInterval(() => doAction(action, false), 45);
     }, 350);
@@ -874,11 +1018,13 @@ document.addEventListener('keydown', (e) => {
     A: 'drive-left',
     d: 'drive-right',
     D: 'drive-right',
+    w: 'weapon',
+    W: 'weapon',
   };
   const action = keys[e.key];
   if (!action) return;
   e.preventDefault();
-  if ((action === 'fire' || action.startsWith('drive')) && e.repeat) return; // no repeats by holding a key
+  if ((action === 'fire' || action === 'weapon' || action.startsWith('drive')) && e.repeat) return; // no repeats by holding a key
   ensureAudio();
   doAction(action, e.shiftKey);
 });
@@ -980,7 +1126,7 @@ function sendAimSoon() {
   aimTimer = setTimeout(() => {
     aimTimer = null;
     const t = state.tanks[state.current];
-    if (t && !t.isRemote) send('aim', { angle: t.angle, power: t.power });
+    if (t && !t.isRemote) send('aim', { angle: t.angle, power: t.power, weapon: t.weapon });
   }, 100);
 }
 
@@ -988,7 +1134,9 @@ function sendAimSoon() {
 function snapshot() {
   return {
     terrain: Array.from(state.terrain, (v) => Math.round(v * 10) / 10),
-    tanks: state.tanks.map((t) => ({ x: t.x, y: t.y, health: t.health, angle: t.angle, power: t.power })),
+    tanks: state.tanks.map((t) => ({
+      x: t.x, y: t.y, health: t.health, angle: t.angle, power: t.power, weapon: t.weapon, ammo: { ...t.ammo },
+    })),
     wind: state.wind,
     current: state.current,
   };
@@ -1110,6 +1258,7 @@ function receiveAim(p) {
   if (state.mode !== 'online' || state.phase !== 'aiming' || !t || !t.isRemote) return;
   t.angle = p.angle;
   t.power = p.power;
+  if (WEAPONS[p.weapon]) t.weapon = p.weapon;
   updateControls();
 }
 
@@ -1118,13 +1267,14 @@ function receiveFire(p) {
   if (state.mode !== 'online' || state.phase !== 'aiming' || !t || !t.isRemote) return;
   t.angle = p.angle;
   t.power = p.power;
+  if (WEAPONS[p.weapon]) t.weapon = p.weapon;
   fire();
 }
 
 function receiveSync(p) {
   if (state.mode !== 'online' || state.phase === 'gameover') return;
   // Our copy of the shell is still flying: use the result once it lands
-  if (['flying', 'exploding', 'settling', 'waiting', 'driving'].includes(state.phase)) online.pendingSync = p;
+  if (['flying', 'settling', 'waiting', 'driving'].includes(state.phase)) online.pendingSync = p;
   else applySync(p);
 }
 

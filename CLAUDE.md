@@ -13,7 +13,15 @@ An original side-view artillery game. Two tanks sit on rolling hills and take tu
 - **Modes:** A start menu offers **1 Player (vs Computer)**, **2 Players** (taking turns at one computer) or **Online** (two computers). Online: one player clicks *Host a game* and gets a 4-letter code; the other types the code and clicks *Join*. The host is the left tank. A chat box under the controls lets the two players type messages to each other.
 - **Controls:** Left/Right arrows tilt the barrel, Up/Down change power, and Space or Enter fires. Hold Shift for steps of 5. Instead of firing, a player can **move** one tank length left or right (Move ⇠ ⇢ buttons or the A / D keys); this uses up the turn. A tank can't drive off the edge, into the other tank, or up a step taller than `MAX_CLIMB`. On-screen buttons do the same thing, and you can hold them down.
 - **Features:** Wind changes each turn, explosions carve craters (tanks fall into them, and a fall of more than `FALL_SAFE` pixels causes fall damage: 0.6 per extra pixel, up to 40), each tank has 100 health (a direct hit does 35, so about 3 hits wins), and the browser makes its own sound effects, with a mute button.
-- **Computer player:** It tests many shots "in its head", picks the best one, then adds some wobble. It gets more accurate with every shot.
+- **Weapons (added 2026-12-14):** switch with the weapon button or the W key. Each tank gets the same ammo every game; nothing is paid.
+  - **Shell** (unlimited): normal blast.
+  - **Big Bertha** ×2: huge blast and crater (often adds fall damage).
+  - **Triple Shot** ×2: three smaller shells in a fan.
+  - **Digger** ×2: little damage, but digs a deep hole right under a nearby tank so it falls (fall damage).
+  - **Dirt Bomb** ×2: no damage; piles up a mound. A tank covered by dirt is **buried**; its next shot just digs it out (it can't hurt itself doing that), or it can drive out.
+  - **Bouncer** ×2: bounces off the hills twice before exploding.
+  Weapon stats live in the `WEAPONS` list near the top of `game.js` (ammo, blast size, damage).
+- **Computer player:** It tests many shots "in its head", picks the best one, then adds some wobble. It gets more accurate with every shot. It also picks weapons: sometimes Big Bertha, Triple Shot or the Digger while it has ammo.
 
 ## Files
 | File | What it does |
@@ -27,7 +35,7 @@ Settings that are easy to tweak sit at the top of `game.js`: `GRAVITY`, `WIND_FO
 
 **To play:** double-click `index.html` to open it in a web browser. 1- and 2-player modes need no internet; Online mode does.
 
-**How online play works:** both computers join a Supabase Realtime *broadcast channel* named `tankwars-<CODE>`. It reuses the Solitaire Supabase project (same URL and public key) and needs no database tables. Messages: `hello` (guest asks to join), `start` (full battlefield), `aim`, `fire`, `move` (drive instead of firing), `chat` (a typed message, up to 200 characters, always shown as plain text), and `sync` (after a shot lands, the shooter sends the resulting ground, health, wind and whose turn it is, so both screens stay identical). Note: a browser pauses games in background tabs, so a shot only finishes when the shooter's window is visible.
+**How online play works:** both computers join a Supabase Realtime *broadcast channel* named `tankwars-<CODE>`. It reuses the Solitaire Supabase project (same URL and public key) and needs no database tables. Messages: `hello` (guest asks to join), `start` (full battlefield), `aim` (includes the chosen weapon), `fire` (includes the weapon), `move` (drive instead of firing), `chat` (a typed message, up to 200 characters, always shown as plain text), and `sync` (after a shot lands, the shooter sends the resulting ground, health, wind and whose turn it is, so both screens stay identical). Note: a browser pauses games in background tabs, so a shot only finishes when the shooter's window is visible.
 
 ---
 
@@ -49,7 +57,7 @@ Settings that are easy to tweak sit at the top of `game.js`: `GRAVITY`, `WIND_FO
 - [ ] Share the link
 
 ### Ideas for later
-- Different weapons (big shell, triple shot, dirt bomb)
+- More weapons (wind rider, repair kit)
 - Computer difficulty levels (easy / medium / hard)
 - Tanks that can drive a short distance each turn
 - Score tracking across several rounds
