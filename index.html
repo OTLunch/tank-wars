@@ -26,7 +26,7 @@
           <p><b>FIRE</b> or <b>Spacebar</b> to shoot</p>
           <p>Hold <b>Shift</b> with the arrow keys for bigger steps</p>
           <p><b>Move ⇠ ⇢</b> or <b>A / D</b> to drive one tank length instead of firing</p>
-          <p>Click the <b>weapon button</b> or press <b>W</b> to switch weapons</p>
+          <p>Pick a weapon from the <b>weapon buttons</b>, or press <b>W</b> to go to the next one</p>
           <p>You have <b>45 seconds</b> to shoot or move (sending a chat message restarts the clock). Run out of time twice in a row and you lose</p>
         </div>
       </div>
@@ -90,7 +90,6 @@
           <button class="ctl" data-action="power-up" title="More power">▲</button>
         </div>
       </div>
-      <button id="weapon-btn" data-action="weapon" title="Switch weapon (W key)">Shell</button>
       <button id="fire-btn" data-action="fire">FIRE</button>
       <div class="control-group">
         <span class="label">Move</span>
@@ -98,6 +97,8 @@
         <button class="ctl move" data-action="drive-right" title="Drive right one tank length (uses your turn)">⇢</button>
       </div>
       <button id="mute-btn" class="ctl" title="Sound on/off">🔊</button>
+      <!-- One button per weapon (filled in by game.js): icon, name, damage and ammo left -->
+      <div id="weapon-bar" role="group" aria-label="Weapons"></div>
     </div>
 
     <!-- Chat box: only shows up in online games -->

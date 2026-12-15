@@ -173,20 +173,32 @@ canvas {
   box-shadow: 0 4px 0 #8f2a1b;
   touch-action: manipulation;
 }
-#weapon-btn {
-  height: 48px;
-  min-width: 150px;
-  padding: 0 14px;
-  font-size: 16px;
-  font-weight: bold;
-  border: 2px solid #ffd166;
+#weapon-bar {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+.wpn-btn {
+  width: 92px;
+  padding: 5px 2px 4px;
+  border: 2px solid #3a4252;
   border-radius: 8px;
   background: #2a2f3a;
-  color: #ffd166;
+  color: #e8ecf2;
   cursor: pointer;
+  font: inherit;
+  line-height: 1.15;
   touch-action: manipulation;
 }
-#weapon-btn:hover { background: #343b49; }
+.wpn-btn:hover { background: #343b49; }
+.wpn-btn svg { display: block; width: 28px; height: 28px; margin: 0 auto 2px; }
+.wpn-btn .wname { display: block; font-size: 12px; font-weight: bold; }
+.wpn-btn .wdmg { display: block; font-size: 12px; color: #ffb4a6; }
+.wpn-btn .wammo { display: block; font-size: 11px; opacity: 0.75; }
+.wpn-btn.picked { border-color: #ffd166; background: #3b3523; box-shadow: 0 0 0 1px #ffd166; }
+.wpn-btn.picked .wname { color: #ffd166; }
 #fire-btn:active { transform: translateY(3px); box-shadow: 0 1px 0 #8f2a1b; }
 
 /* ---------- Chat box (online games) ---------- */

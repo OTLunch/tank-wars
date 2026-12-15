@@ -56,8 +56,25 @@ const WEAPONS = {
   dirt:    { id: 'dirt',    name: 'Dirt Bomb',  ammo: 2, blast: 42, damage: 0, size: 4.5 },
   bouncer: { id: 'bouncer', name: 'Bouncer',    ammo: 2, blast: 30, damage: 32, size: 4, bounces: 2 },
   // Firebomb: small hit, then the tank burns for burnTurns of its turns,
-  // losing burnDamage % of its full health at the start of each one
+  // losing up to burnDamage % of its full health at the start of each one.
+  // Like the hit itself, the burn is weaker the farther from the middle it lands.
+  // A second hit adds its own burn on top of the first.
   fire:    { id: 'fire',    name: 'Firebomb',   ammo: 2, blast: 30, damage: 10, size: 4, burnTurns: 5, burnDamage: 10 },
+};
+// What the weapon buttons say about the most damage a dead-center hit does
+const WEAPON_DAMAGE_TEXT = {
+  shell: '35', bertha: '50', triple: '22 each', digger: '12 + fall',
+  dirt: 'buries', bouncer: '32', fire: '10 + 50🔥',
+};
+// Little pictures for the weapon buttons
+const WEAPON_ICONS = {
+  shell: '<circle cx="14" cy="14" r="6" fill="#222" stroke="#ffd166" stroke-width="2"/>',
+  bertha: '<circle cx="14" cy="14" r="12" fill="#ffb300" opacity=".3"/><circle cx="14" cy="14" r="8.5" fill="#222" stroke="#ef5350" stroke-width="2.5"/>',
+  triple: '<g fill="#222" stroke="#ffd166" stroke-width="1.6"><circle cx="6" cy="19" r="4"/><circle cx="14" cy="9" r="4"/><circle cx="22" cy="19" r="4"/></g>',
+  digger: '<path d="M2 10 H9 V25 H19 V10 H26" fill="none" stroke="#a0703f" stroke-width="2.5"/><path d="M14 2 V17 M9.5 12.5 L14 17 L18.5 12.5" fill="none" stroke="#64b5f6" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>',
+  dirt: '<path d="M2 25 Q14 0 26 25Z" fill="#8a5a32"/>',
+  bouncer: '<path d="M2 21 Q7 6 12 21 Q17 11 22 21" fill="none" stroke="#ffd166" stroke-width="2" stroke-dasharray="1.5 3" stroke-linecap="round"/><circle cx="23" cy="19" r="3.5" fill="#2f6db5"/><path d="M1 25 H27" stroke="#a0703f" stroke-width="2"/>',
+  fire: '<path d="M14 2 C19 9 23 13 23 18 A9 9 0 0 1 5 18 C5 13 9 11 10 6 C11 10 13 11 14 11Z" fill="#ff5722"/><path d="M14 14 C16.5 17 18 18 18 21 A4 4 0 0 1 10 21 C10 18 12.5 17 14 14Z" fill="#ffc107"/>',
 };
 const WEAPON_ORDER = ['shell', 'bertha', 'triple', 'digger', 'dirt', 'bouncer', 'fire'];
 
@@ -207,7 +224,7 @@ function makeTanks(x1, x2) {
     angle: i === 0 ? START_ANGLE : 180 - START_ANGLE,
     power: START_POWER,
     health: MAX_HEALTH,
-    burning: 0,          // turns of burning left (from a Firebomb)
+    burns: [],           // Firebomb fires: each { turns, dmg } (damage per turn)
     weapon: 'shell',
     ammo: startingAmmo(),
     lastWind: null,      // the wind when this tank last fired
@@ -364,13 +381,15 @@ function explode(x, y, direct, w, safeTank = -1) {
   state.tanks.forEach((t, i) => {
     if (w.damage <= 0 || i === safeTank) return; // a buried tank digging out isn't hurt
     const d = Math.hypot(x - t.x, y - (t.y - 8));
-    const dmg = Math.round(w.damage * clamp(1 - d / (w.blast + 14), 0, 1));
+    const k = clamp(1 - d / (w.blast + 14), 0, 1); // 1 = dead center, 0 = edge of the blast
+    const dmg = Math.round(w.damage * k);
     if (dmg > 0 && t.health > 0) {
       t.health = Math.max(0, t.health - dmg);
       addText(t.x, t.y - 40, '-' + dmg, '#ffeb3b');
       if (w.burnTurns) {
-        t.burning = w.burnTurns; // a new hit starts the 5 turns over
-        addText(t.x, t.y - 62, 'On fire!', '#ff7043');
+        const perTurn = Math.max(1, Math.round((MAX_HEALTH * w.burnDamage) / 100 * k));
+        t.burns.push({ turns: w.burnTurns, dmg: perTurn }); // adds on top of any fire already burning
+        addText(t.x, t.y - 62, 'On fire! ' + perTurn + ' a turn', '#ff7043');
       }
     }
   });
@@ -522,17 +541,23 @@ setInterval(checkTurnTimer, 250);
 // A burning tank loses health at the start of each of its turns
 function burnTick(i) {
   const t = state.tanks[i];
-  if (!t.burning || t.health <= 0) return;
-  const dmg = Math.round(MAX_HEALTH * WEAPONS.fire.burnDamage / 100);
+  if (!t.burns.length || t.health <= 0) return;
+  const dmg = burnPerTurn(t); // every fire on the tank adds up
   t.health = Math.max(0, t.health - dmg);
-  t.burning--;
+  t.burns.forEach((b) => b.turns--);
+  t.burns = t.burns.filter((b) => b.turns > 0);
+  if (state.burnedNow) state.burnedNow[i] = dmg;
   showBurn(i, dmg);
+}
+
+function burnPerTurn(t) {
+  return t.burns.reduce((sum, b) => sum + b.dmg, 0);
 }
 
 function showBurn(i, dmg) {
   const t = state.tanks[i];
   addText(t.x, t.y - 40, '-' + dmg + ' burn', '#ff7043');
-  if (!t.burning) addText(t.x, t.y - 62, 'Fire out', '#bdbdbd');
+  if (!t.burns.length) addText(t.x, t.y - 62, 'Fire out', '#bdbdbd');
   playNoise(0.5, 900, 0.25);
 }
 
@@ -590,7 +615,7 @@ function planComputerShot(tank) {
   tank.weapon = 'shell';
   if (ammoLeft(tank, 'bertha') > 0 && keen(0.4)) tank.weapon = 'bertha';
   else if (ammoLeft(tank, 'triple') > 0 && keen(0.4)) tank.weapon = 'triple';
-  else if (ammoLeft(tank, 'fire') > 0 && !target.burning && keen(0.35)) tank.weapon = 'fire';
+  else if (ammoLeft(tank, 'fire') > 0 && keen(0.35)) tank.weapon = 'fire';
   else if (ammoLeft(tank, 'digger') > 0 && keen(0.2)) tank.weapon = 'digger';
 
   let best = { angle: shootLeft ? 135 : 45, power: 60, score: Infinity };
@@ -911,7 +936,7 @@ function drawTurnArrow(t, i) {
 
 // Flickering flames and smoke on a burning tank
 function drawFlames(t) {
-  if (!t.burning || t.health <= 0) return;
+  if (!t.burns.length || t.health <= 0) return;
   const time = state.time;
   for (let k = 0; k < 4; k++) {
     const fx = t.x - 10 + k * 7;
@@ -1008,7 +1033,8 @@ function drawHud() {
     ctx.textAlign = i === 0 ? 'left' : 'right';
     ctx.font = 'bold 16px Segoe UI, Arial';
     ctx.fillStyle = t.color;
-    ctx.fillText(t.name + (t.burning > 0 && t.health > 0 ? '  🔥' + t.burning : ''), i === 0 ? x : x + w, y + 12);
+    const fireTag = t.burns.length && t.health > 0 ? `  🔥 -${burnPerTurn(t)} a turn` : '';
+    ctx.fillText(t.name + fireTag, i === 0 ? x : x + w, y + 12);
     const pct = clamp(t.health / MAX_HEALTH, 0, 1);
     ctx.fillStyle = 'rgba(0,0,0,0.45)';
     ctx.fillRect(x, y + 18, w, 16);
@@ -1137,7 +1163,21 @@ function showTimer() {
 const angleValue = document.getElementById('angle-value');
 const powerValue = document.getElementById('power-value');
 const muteBtn = document.getElementById('mute-btn');
-const weaponBtn = document.getElementById('weapon-btn');
+const weaponBar = document.getElementById('weapon-bar');
+WEAPON_ORDER.forEach((id) => {
+  const w = WEAPONS[id];
+  const b = document.createElement('button');
+  b.className = 'wpn-btn';
+  b.dataset.action = 'pick-' + id;
+  b.dataset.weapon = id;
+  b.title = w.name + ' (most damage: ' + WEAPON_DAMAGE_TEXT[id] + ')';
+  b.innerHTML = '<svg viewBox="0 0 28 28" aria-hidden="true">' + WEAPON_ICONS[id] + '</svg>' +
+    '<span class="wname">' + w.name + '</span>' +
+    '<span class="wdmg">💥 ' + WEAPON_DAMAGE_TEXT[id] + '</span>' +
+    '<span class="wammo"></span>';
+  weaponBar.appendChild(b);
+});
+const weaponButtons = weaponBar.querySelectorAll('.wpn-btn');
 const actionButtons = document.querySelectorAll('#controls [data-action]');
 
 function show(el) { el.classList.remove('hidden'); }
@@ -1164,8 +1204,12 @@ function doAction(action, big) {
   if (action === 'power-up') t.power = clamp(t.power + step, 5, 100);
   if (action === 'power-down') t.power = clamp(t.power - step, 5, 100);
   if (action === 'fire') fire();
-  else if (action === 'weapon') {
-    nextWeapon(t);
+  else if (action === 'weapon' || action.startsWith('pick-')) {
+    if (action === 'weapon') nextWeapon(t);
+    else {
+      const id = action.slice(5);
+      if (WEAPONS[id] && ammoLeft(t, id) > 0) t.weapon = id;
+    }
     if (state.mode === 'online') sendAimSoon();
   }
   else if (action === 'drive-left') tryDrive(-1);
@@ -1192,7 +1236,7 @@ function updateControls() {
   angleValue.textContent = angleText(t.angle);
   powerValue.textContent = Math.round(t.power);
   const left = ammoLeft(t, t.weapon);
-  weaponBtn.textContent = WEAPONS[t.weapon].name + (left === Infinity ? '' : ' ×' + left);
+  // (the weapon buttons are updated at the end, after enabling)
 
   let label;
   if (state.phase === 'gameover') label = 'Game over';
@@ -1211,6 +1255,13 @@ function updateControls() {
 
   const enabled = humanCanAim();
   actionButtons.forEach((b) => (b.disabled = !enabled));
+  weaponButtons.forEach((b) => {
+    const id = b.dataset.weapon;
+    const n = ammoLeft(t, id);
+    b.querySelector('.wammo').textContent = n === Infinity ? 'unlimited' : n + ' left';
+    b.classList.toggle('picked', t.weapon === id);
+    if (n <= 0) b.disabled = true;
+  });
 }
 
 // Holding a button down keeps changing the value
@@ -1226,7 +1277,7 @@ actionButtons.forEach((btn) => {
     ensureAudio();
     const action = btn.dataset.action;
     doAction(action, false);
-    if (action === 'fire' || action === 'weapon' || action.startsWith('drive')) return; // one press = one action
+    if (action === 'fire' || action === 'weapon' || action.startsWith('drive') || action.startsWith('pick-')) return; // one press = one action
     holdTimer = setTimeout(() => {
       repeatTimer = setInterval(() => doAction(action, false), 45);
     }, 350);
@@ -1388,7 +1439,7 @@ function snapshot() {
   return {
     terrain: Array.from(state.terrain, (v) => Math.round(v * 10) / 10),
     tanks: state.tanks.map((t) => ({
-      x: t.x, y: t.y, health: t.health, angle: t.angle, power: t.power, weapon: t.weapon, ammo: { ...t.ammo }, lastWind: t.lastWind, timeouts: t.timeouts, forfeited: t.forfeited, burning: t.burning,
+      x: t.x, y: t.y, health: t.health, angle: t.angle, power: t.power, weapon: t.weapon, ammo: { ...t.ammo }, lastWind: t.lastWind, timeouts: t.timeouts, forfeited: t.forfeited, burns: t.burns.map((b) => ({ ...b })),
     })),
     wind: state.wind,
     current: state.current,
@@ -1535,8 +1586,8 @@ function receiveSync(p) {
 function applySync(p) {
   // Did my friend run out of time? Show it here too
   const timedOut = p.tanks.findIndex((d, i) => d.timeouts > state.tanks[i].timeouts);
-  // Did a tank burn as the turn passed? (burning went down by one)
-  const burned = p.tanks.map((d, i) => state.tanks[i].burning > 0 && d.burning === state.tanks[i].burning - 1 ? Math.round(state.tanks[i].health - d.health) : 0);
+  // Did a tank burn as the turn passed?
+  const burned = Array.isArray(p.burned) ? p.burned : [0, 0];
   applySnapshot(p);
   if (timedOut >= 0) showTimeUp(timedOut);
   burned.forEach((dmg, i) => { if (dmg > 0) showBurn(i, dmg); });
@@ -1552,10 +1603,13 @@ function onlineAfterShot(iDecide = !state.tanks[state.current].isRemote) {
     if (!over) {
       state.current = 1 - state.current;
       state.wind = clamp(state.wind + randInt(-3, 3), -MAX_WIND, MAX_WIND);
+      state.burnedNow = [0, 0];
       burnTick(state.current);
       over = state.tanks.some((t) => t.health <= 0);
     }
     const snap = snapshot();
+    snap.burned = state.burnedNow || [0, 0];
+    state.burnedNow = null;
     applySnapshot(snap); // use the exact same numbers we sent, so both screens match
     send('sync', snap);
     if (over) wait(1.0, showGameOver);
