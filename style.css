@@ -131,6 +131,9 @@ canvas {
   text-align: center;
 }
 
+#turn-box { min-width: 190px; text-align: center; }
+#last-wind { font-size: 14px; opacity: 0.8; margin-top: 2px; white-space: pre; }
+
 .control-group { display: flex; align-items: center; gap: 6px; }
 .aim-stack { display: flex; flex-direction: column; gap: 8px; }
 .aim-stack .label { width: 44px; text-align: right; } /* same width, so the buttons line up */

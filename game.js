@@ -187,6 +187,7 @@ function makeTanks(x1, x2) {
     health: 100,
     weapon: 'shell',
     ammo: startingAmmo(),
+    lastWind: null,      // the wind when this tank last fired
     isAI: mode === '1p' && i === 1,
     isRemote: mode === 'online' && i !== online.me, // the friend on the other computer
   }));
@@ -295,6 +296,7 @@ function fire() {
   if (ammoLeft(tank, tank.weapon) <= 0) tank.weapon = 'shell';
   const w = WEAPONS[tank.weapon];
   if (w.ammo !== Infinity) tank.ammo[w.id]--;
+  tank.lastWind = state.wind;
 
   // Triple shot fires a fan of 3 shells; everything else fires 1
   const angles = w.count === 3 ? [tank.angle - w.spread, tank.angle, tank.angle + w.spread] : [tank.angle];
@@ -827,6 +829,11 @@ function drawHud() {
     ctx.strokeStyle = 'rgba(255,255,255,0.6)';
     ctx.lineWidth = 1;
     ctx.strokeRect(x + 0.5, y + 20.5, w - 1, 11);
+    // The wind on this player's last shot
+    ctx.font = '14px Segoe UI, Arial';
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    const last = t.lastWind == null ? 'no shots yet' : windWords(t.lastWind);
+    ctx.fillText('Last shot wind: ' + last, i === 0 ? x : x + w, y + 50);
   });
 
   // Wind in the top middle
@@ -835,7 +842,7 @@ function drawHud() {
   ctx.font = 'bold 15px Segoe UI, Arial';
   ctx.fillStyle = '#ffffff';
   const w = state.wind;
-  ctx.fillText(w === 0 ? 'Wind: calm' : `Wind: ${Math.abs(w)} ${w > 0 ? '→' : '←'}`, cx, 28);
+  ctx.fillText('Wind: ' + windWords(w), cx, 28);
   if (w !== 0) {
     const len = Math.abs(w) * 7;
     const dir = Math.sign(w);
@@ -914,6 +921,7 @@ const menuEl = document.getElementById('menu');
 const gameoverEl = document.getElementById('gameover');
 const lobbyEl = document.getElementById('lobby');
 const turnLabel = document.getElementById('turn-label');
+const lastWindEl = document.getElementById('last-wind');
 const angleValue = document.getElementById('angle-value');
 const powerValue = document.getElementById('power-value');
 const muteBtn = document.getElementById('mute-btn');
@@ -953,6 +961,11 @@ function doAction(action, big) {
   updateControls();
 }
 
+// Wind as words: "calm", "3 →" or "5 ←"
+function windWords(w) {
+  return w === 0 ? 'calm' : `${Math.abs(w)} ${w > 0 ? '→' : '←'}`;
+}
+
 // Show angle as "45° →" or "30° ←" so it's easy to read
 function angleText(a) {
   a = Math.round(a);
@@ -976,6 +989,9 @@ function updateControls() {
   else if (state.phase !== 'aiming') label = 'Fire!';
   else label = t.name === 'You' ? 'Your turn' : `${t.name}'s turn`;
   turnLabel.textContent = label;
+  lastWindEl.textContent = t.lastWind == null
+    ? 'Last shot wind: no shots yet'
+    : 'Last shot wind: ' + windWords(t.lastWind) + '  (now: ' + windWords(state.wind) + ')';
   turnLabel.style.color = t.color;
 
   const enabled = humanCanAim();
@@ -1135,7 +1151,7 @@ function snapshot() {
   return {
     terrain: Array.from(state.terrain, (v) => Math.round(v * 10) / 10),
     tanks: state.tanks.map((t) => ({
-      x: t.x, y: t.y, health: t.health, angle: t.angle, power: t.power, weapon: t.weapon, ammo: { ...t.ammo },
+      x: t.x, y: t.y, health: t.health, angle: t.angle, power: t.power, weapon: t.weapon, ammo: { ...t.ammo }, lastWind: t.lastWind,
     })),
     wind: state.wind,
     current: state.current,
