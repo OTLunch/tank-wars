@@ -28,6 +28,22 @@ const MAX_TIMEOUTS = 2;        // run out of time this many turns in a row and y
 
 const COLORS = ['#4caf50', '#e53935'];
 const MAX_HEALTH = 100;
+const START_ANGLE = 60;        // both tanks start aimed 60° up, toward each other
+const START_POWER = 60;
+
+// ---------- Computer difficulty (1 = Rookie ... 5 = Ace) ----------
+// miss:    how far off its power can be on the first shot
+// best:    the smallest that miss can get
+// learn:   how much the miss shrinks after each shot
+// tilt:    how far off its angle can be
+// weapons: how keen it is on special weapons (1 = normal)
+const AI_LEVELS = {
+  1: { name: 'Rookie', miss: 20, best: 10,  learn: 1,   tilt: 6,   weapons: 0 },
+  2: { name: 'Easy',   miss: 15, best: 6,   learn: 1.5, tilt: 4,   weapons: 0.5 },
+  3: { name: 'Normal', miss: 9,  best: 1.5, learn: 2.5, tilt: 2,   weapons: 1 },
+  4: { name: 'Hard',   miss: 5,  best: 0.8, learn: 2,   tilt: 1,   weapons: 1.2 },
+  5: { name: 'Ace',    miss: 2,  best: 0.3, learn: 1,   tilt: 0.5, weapons: 1.5 },
+};
 
 // ---------- Weapons ----------
 // ammo: how many each tank gets per game (Infinity = never runs out)
@@ -181,15 +197,15 @@ function newGame(mode) {
 function makeTanks(x1, x2) {
   const mode = state.mode;
   let names = ['Player 1', 'Player 2'];
-  if (mode === '1p') names = ['You', 'Computer'];
+  if (mode === '1p') names = ['You', 'Computer (' + AI_LEVELS[state.level].name + ')'];
   if (mode === 'online') names = online.me === 0 ? ['You', 'Friend'] : ['Friend', 'You'];
   state.tanks = [x1, x2].map((x, i) => ({
     name: names[i],
     color: COLORS[i],
     x,
     y: groundUnder(x),
-    angle: i === 0 ? 45 : 135,
-    power: 55,
+    angle: i === 0 ? START_ANGLE : 180 - START_ANGLE,
+    power: START_POWER,
     health: MAX_HEALTH,
     burning: 0,          // turns of burning left (from a Firebomb)
     weapon: 'shell',
@@ -569,11 +585,13 @@ function planComputerShot(tank) {
   const target = state.tanks[1 - me];
   const shootLeft = target.x < tank.x;
   // Pick a weapon: sometimes a special one while it has ammo
+  const lvl = AI_LEVELS[state.level] || AI_LEVELS[3];
+  const keen = (chance) => Math.random() < chance * lvl.weapons;
   tank.weapon = 'shell';
-  if (ammoLeft(tank, 'bertha') > 0 && Math.random() < 0.4) tank.weapon = 'bertha';
-  else if (ammoLeft(tank, 'triple') > 0 && Math.random() < 0.4) tank.weapon = 'triple';
-  else if (ammoLeft(tank, 'fire') > 0 && !target.burning && Math.random() < 0.35) tank.weapon = 'fire';
-  else if (ammoLeft(tank, 'digger') > 0 && Math.random() < 0.2) tank.weapon = 'digger';
+  if (ammoLeft(tank, 'bertha') > 0 && keen(0.4)) tank.weapon = 'bertha';
+  else if (ammoLeft(tank, 'triple') > 0 && keen(0.4)) tank.weapon = 'triple';
+  else if (ammoLeft(tank, 'fire') > 0 && !target.burning && keen(0.35)) tank.weapon = 'fire';
+  else if (ammoLeft(tank, 'digger') > 0 && keen(0.2)) tank.weapon = 'digger';
 
   let best = { angle: shootLeft ? 135 : 45, power: 60, score: Infinity };
 
@@ -592,9 +610,21 @@ function planComputerShot(tank) {
     }
   }
 
-  const wobble = Math.max(1.5, 9 - state.aiShots * 2.5);
+  if (state.level >= 4) {
+    for (let angle = best.angle - 2; angle <= best.angle + 2; angle += 1) {
+      for (let power = best.power - 2; power <= best.power + 2; power += 0.5) {
+        const s = makeShell(tank, angle, power, me, tank.weapon);
+        let hit = null;
+        for (let i = 0; i < 2000 && !hit; i++) hit = stepShell(s, state.wind);
+        if (!hit || hit.type === 'off') continue;
+        const score = hit.type === 'tank' ? (hit.tank === me ? Infinity : 0) : Math.abs(hit.x - target.x);
+        if (score < best.score) best = { angle, power, score };
+      }
+    }
+  }
+  const wobble = Math.max(lvl.best, lvl.miss - state.aiShots * lvl.learn);
   return {
-    angle: clamp(Math.round(best.angle + rand(-2, 2)), 0, 180),
+    angle: clamp(Math.round(best.angle + rand(-lvl.tilt, lvl.tilt)), 0, 180),
     power: clamp(Math.round(best.power + rand(-wobble, wobble)), 5, 100),
     pause: 0.5,
   };
@@ -1117,6 +1147,7 @@ function hideAllOverlays() {
   hide(menuEl);
   hide(gameoverEl);
   hide(lobbyEl);
+  hide(document.getElementById('levels'));
 }
 
 function humanCanAim() {
@@ -1227,6 +1258,27 @@ document.addEventListener('keydown', (e) => {
   if ((action === 'fire' || action === 'weapon' || action.startsWith('drive')) && e.repeat) return; // no repeats by holding a key
   ensureAudio();
   doAction(action, e.shiftKey);
+});
+
+// 1 Player: choose a level first (remembered for next time)
+const levelsEl = document.getElementById('levels');
+state.level = Number(localStorage.getItem('tankwars-level')) || 3;
+document.getElementById('one-player-btn').addEventListener('click', () => {
+  ensureAudio();
+  hideAllOverlays();
+  levelsEl.querySelectorAll('[data-level]').forEach((b) => b.classList.toggle('picked', Number(b.dataset.level) === state.level));
+  show(levelsEl);
+});
+levelsEl.querySelectorAll('[data-level]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    state.level = Number(btn.dataset.level);
+    try { localStorage.setItem('tankwars-level', String(state.level)); } catch (e) {}
+    newGame('1p');
+  });
+});
+document.getElementById('levels-back').addEventListener('click', () => {
+  hideAllOverlays();
+  show(menuEl);
 });
 
 menuEl.querySelectorAll('[data-mode]').forEach((btn) => {

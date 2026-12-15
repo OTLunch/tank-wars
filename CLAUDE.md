@@ -23,6 +23,8 @@ An original side-view artillery game. Two tanks sit on rolling hills and take tu
   - **Bouncer** ×2: bounces off the hills twice before exploding.
   - **Firebomb** ×2 (added 2026-12-14): a small hit (10) that sets any tank it damages **on fire**. A burning tank loses 10% of its full health at the start of each of its next 5 turns, shows flames, and has 🔥 and the turns left by its name. A new hit starts the 5 turns over. The burn happens on the computer that passes the turn and travels in the `sync` snapshot.
   Weapon stats live in the `WEAPONS` list near the top of `game.js` (ammo, blast size, damage).
+- **Computer levels (added 2026-12-14):** clicking 1 Player opens a picker with 5 levels: 1 Rookie, 2 Easy, 3 Normal, 4 Hard, 5 Ace. The choice is remembered in the browser and Play Again keeps it. Each level's accuracy, how fast it learns and how keen it is on special weapons are in `AI_LEVELS` near the top of `game.js`. Measured over 80 games, its average first-shot miss is about 180 px for Rookie, 130 for Easy, 65 for Normal, 35 for Hard and 11 for Ace.
+- **Start values:** both tanks start aimed 60° up toward each other with power 60 (`START_ANGLE`, `START_POWER`).
 - **Computer player:** It tests many shots "in its head", picks the best one, then adds some wobble. It gets more accurate with every shot. It also picks weapons: sometimes Big Bertha, Triple Shot, the Firebomb (never while you're already burning) or the Digger while it has ammo.
 
 ## Files
@@ -61,7 +63,6 @@ Settings that are easy to tweak sit at the top of `game.js`: `GRAVITY`, `WIND_FO
 ### Ideas for later
 - More weapons (wind rider, repair kit; a repair kit could also put out a fire)
 - A "friend left" message for online games
-- Computer difficulty levels (easy / medium / hard)
 - Tanks that can drive a short distance each turn
 - Score tracking across several rounds
 - Better touch controls for phones

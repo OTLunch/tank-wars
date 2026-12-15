@@ -16,7 +16,7 @@
         <h1>TANK WARS</h1>
         <p class="tagline">Aim. Fire. Mind the wind.</p>
         <div class="menu-buttons">
-          <button class="big-btn" data-mode="1p">1 Player <small>vs Computer</small></button>
+          <button class="big-btn" id="one-player-btn">1 Player <small>vs Computer</small></button>
           <button class="big-btn" data-mode="2p">2 Players <small>take turns</small></button>
           <button class="big-btn online" id="online-btn">Online <small>two computers</small></button>
         </div>
@@ -29,6 +29,19 @@
           <p>Click the <b>weapon button</b> or press <b>W</b> to switch weapons</p>
           <p>You have <b>45 seconds</b> to shoot or move (sending a chat message restarts the clock). Run out of time twice in a row and you lose</p>
         </div>
+      </div>
+
+      <!-- 1 Player: pick how good the computer is -->
+      <div id="levels" class="overlay hidden">
+        <h2>How good is the computer?</h2>
+        <div class="level-buttons">
+          <button class="big-btn level" data-level="1">1 · Rookie <small>misses a lot</small></button>
+          <button class="big-btn level" data-level="2">2 · Easy <small>gets close</small></button>
+          <button class="big-btn level" data-level="3">3 · Normal <small>a fair fight</small></button>
+          <button class="big-btn level" data-level="4">4 · Hard <small>rarely misses twice</small></button>
+          <button class="big-btn level" data-level="5">5 · Ace <small>deadly from the start</small></button>
+        </div>
+        <button class="big-btn secondary" id="levels-back">Back</button>
       </div>
 
       <!-- Online lobby: host a game or join one with a code -->
@@ -67,13 +80,13 @@
         <div class="control-group">
           <span class="label">Angle</span>
           <button class="ctl" data-action="angle-left" title="Tilt left">◀</button>
-          <span class="value" id="angle-value">45°</span>
+          <span class="value" id="angle-value">60° →</span>
           <button class="ctl" data-action="angle-right" title="Tilt right">▶</button>
         </div>
         <div class="control-group">
           <span class="label">Power</span>
           <button class="ctl" data-action="power-down" title="Less power">▼</button>
-          <span class="value" id="power-value">50</span>
+          <span class="value" id="power-value">60</span>
           <button class="ctl" data-action="power-up" title="More power">▲</button>
         </div>
       </div>
