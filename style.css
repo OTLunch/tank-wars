@@ -132,6 +132,8 @@ canvas {
 }
 
 #turn-box { min-width: 190px; text-align: center; }
+#turn-timer { font-size: 15px; font-weight: 700; margin-top: 2px; min-height: 20px; white-space: pre; }
+#turn-timer.low { color: #ff7043; }
 #last-wind { font-size: 14px; opacity: 0.8; margin-top: 2px; white-space: pre; }
 
 .control-group { display: flex; align-items: center; gap: 6px; }

@@ -23,6 +23,8 @@ const MAX_FALL_DAMAGE = 40;
 const DRIVE_DISTANCE = 30;     // one "tank length" when you choose to move
 const DRIVE_TIME = 0.7;        // seconds the drive takes
 const MAX_CLIMB = 45;          // the tallest step up a tank can drive
+const TURN_TIME = 30;          // seconds each player has to shoot or move
+const MAX_TIMEOUTS = 2;        // run out of time this many turns in a row and you lose
 
 const COLORS = ['#4caf50', '#e53935'];
 
@@ -188,6 +190,8 @@ function makeTanks(x1, x2) {
     weapon: 'shell',
     ammo: startingAmmo(),
     lastWind: null,      // the wind when this tank last fired
+    timeouts: 0,         // turns in a row this player ran out of time
+    forfeited: false,    // lost the game by running out of time
     isAI: mode === '1p' && i === 1,
     isRemote: mode === 'online' && i !== online.me, // the friend on the other computer
   }));
@@ -206,6 +210,9 @@ function startTurn() {
   state.phase = 'aiming';
   state.ai = null;
   const tank = state.tanks[state.current];
+  // Real clock time, so it keeps counting even if the window is in the background
+  state.turnEnds = tank.isAI ? null : performance.now() + TURN_TIME * 1000;
+  state.lastBeep = null;
   if (tank.isAI) state.ai = planComputerShot(tank);
   updateControls();
 }
@@ -297,6 +304,7 @@ function fire() {
   const w = WEAPONS[tank.weapon];
   if (w.ammo !== Infinity) tank.ammo[w.id]--;
   tank.lastWind = state.wind;
+  tank.timeouts = 0;
 
   // Triple shot fires a fan of 3 shells; everything else fires 1
   const angles = w.count === 3 ? [tank.angle - w.spread, tank.angle, tank.angle + w.spread] : [tank.angle];
@@ -402,9 +410,61 @@ function isBuried(t) {
   return state.terrain[xi] < t.y - 8;
 }
 
+// =============================================================
+//  THE TURN TIMER
+// =============================================================
+function secondsLeft() {
+  if (state.phase !== 'aiming' || state.turnEnds == null) return null;
+  return Math.max(0, (state.turnEnds - performance.now()) / 1000);
+}
+
+// Checked every frame, and 4 times a second in case the window is in the background
+function checkTurnTimer() {
+  const left = secondsLeft();
+  if (left == null) return;
+  const t = state.tanks[state.current];
+  // A tick sound for the last 5 seconds of your own turn
+  const whole = Math.ceil(left);
+  if (!t.isRemote && whole <= 5 && whole > 0 && whole !== state.lastBeep) {
+    state.lastBeep = whole;
+    playThump(1200, 1100, 0.06, 0.12);
+  }
+  if (left > 0) return;
+  // Online, the player's own computer decides. If the friend has left,
+  // this computer decides for them after a few extra seconds.
+  if (t.isRemote) {
+    if (online.friendHere || performance.now() < state.turnEnds + 5000) return;
+  }
+  timeOut();
+}
+
+// Time's up: the turn passes. Twice in a row and the game is lost.
+function timeOut() {
+  const i = state.current;
+  const t = state.tanks[i];
+  state.turnEnds = null;
+  t.timeouts++;
+  showTimeUp(i);
+  if (t.timeouts >= MAX_TIMEOUTS) {
+    t.forfeited = true;
+    t.health = 0;
+  }
+  if (state.mode === 'online') return onlineAfterShot(true);
+  afterShot();
+}
+
+function showTimeUp(i) {
+  const t = state.tanks[i];
+  addText(t.x, t.y - 40, t.timeouts >= MAX_TIMEOUTS ? 'Out of time again!' : "Time's up!", '#ffca28');
+  playThump(300, 120, 0.4, 0.3);
+}
+
+setInterval(checkTurnTimer, 250);
+
 // After everything has landed: is the game over, or next player's turn?
 function afterShot() {
   if (state.mode === 'online') return onlineAfterShot();
+  state.turnEnds = null;
   const dead = state.tanks.filter((t) => t.health <= 0);
   if (dead.length > 0) {
     state.phase = 'waiting';
@@ -428,6 +488,11 @@ function showGameOver() {
   else if (state.mode === '1p') msg = alive[0].isAI ? 'The computer wins!' : 'You win!';
   else if (state.mode === 'online') msg = alive[0].isRemote ? 'Your friend wins!' : 'You win!';
   else msg = alive[0].name + ' wins!';
+  const quitter = state.tanks.find((t) => t.forfeited);
+  if (quitter && alive.length === 1) {
+    const who = quitter.name === 'You' ? 'You' : quitter.name === 'Friend' ? 'Your friend' : quitter.name;
+    msg += ` (${who} ran out of time twice in a row)`;
+  }
   document.getElementById('winner-text').textContent = msg;
   show(gameoverEl);
   updateControls();
@@ -515,6 +580,8 @@ function update(dt) {
   switch (state.phase) {
     case 'aiming':
       if (state.tanks[state.current].isAI) updateComputer(dt);
+      checkTurnTimer();
+      showTimer();
       break;
 
     case 'flying':
@@ -623,6 +690,7 @@ function tryDrive(dir) {
 function startDrive(to) {
   const t = state.tanks[state.current];
   state.drive = { from: t.x, to, t: 0 };
+  t.timeouts = 0;
   state.phase = 'driving';
   if (state.mode === 'online' && !t.isRemote) send('move', { to });
   playThump(70, 55, DRIVE_TIME, 0.25); // engine rumble
@@ -922,6 +990,19 @@ const gameoverEl = document.getElementById('gameover');
 const lobbyEl = document.getElementById('lobby');
 const turnLabel = document.getElementById('turn-label');
 const lastWindEl = document.getElementById('last-wind');
+const timerEl = document.getElementById('turn-timer');
+
+function showTimer() {
+  const left = secondsLeft();
+  if (left == null) {
+    timerEl.textContent = '';
+    return;
+  }
+  const t = state.tanks[state.current];
+  const strikes = t.timeouts > 0 ? '  ⚠ last turn timed out' : '';
+  timerEl.textContent = '⏱ ' + Math.ceil(left) + 's' + strikes;
+  timerEl.classList.toggle('low', left <= 10);
+}
 const angleValue = document.getElementById('angle-value');
 const powerValue = document.getElementById('power-value');
 const muteBtn = document.getElementById('mute-btn');
@@ -993,6 +1074,7 @@ function updateControls() {
     ? 'Last shot wind: no shots yet'
     : 'Last shot wind: ' + windWords(t.lastWind) + '  (now: ' + windWords(state.wind) + ')';
   turnLabel.style.color = t.color;
+  showTimer();
 
   const enabled = humanCanAim();
   actionButtons.forEach((b) => (b.disabled = !enabled));
@@ -1151,7 +1233,7 @@ function snapshot() {
   return {
     terrain: Array.from(state.terrain, (v) => Math.round(v * 10) / 10),
     tanks: state.tanks.map((t) => ({
-      x: t.x, y: t.y, health: t.health, angle: t.angle, power: t.power, weapon: t.weapon, ammo: { ...t.ammo }, lastWind: t.lastWind,
+      x: t.x, y: t.y, health: t.health, angle: t.angle, power: t.power, weapon: t.weapon, ammo: { ...t.ammo }, lastWind: t.lastWind, timeouts: t.timeouts, forfeited: t.forfeited,
     })),
     wind: state.wind,
     current: state.current,
@@ -1295,15 +1377,17 @@ function receiveSync(p) {
 }
 
 function applySync(p) {
+  // Did my friend run out of time? Show it here too
+  const timedOut = p.tanks.findIndex((d, i) => d.timeouts > state.tanks[i].timeouts);
   applySnapshot(p);
+  if (timedOut >= 0) showTimeUp(timedOut);
   if (state.tanks.some((t) => t.health <= 0)) wait(1.0, showGameOver);
   else startTurn();
 }
 
 // Called when a shot has finished landing in an online game
-function onlineAfterShot() {
-  const shooter = state.tanks[state.current];
-  if (!shooter.isRemote) {
+function onlineAfterShot(iDecide = !state.tanks[state.current].isRemote) {
+  if (iDecide) {
     // My shot: I decide what happens next and tell my friend
     const over = state.tanks.some((t) => t.health <= 0);
     if (!over) {
