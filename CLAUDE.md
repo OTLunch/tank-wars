@@ -19,7 +19,7 @@ An original side-view artillery game. Two tanks sit on rolling hills and take tu
   - **Big Bertha** ×2: huge blast and crater (often adds fall damage).
   - **Triple Shot** ×2: three smaller shells in a fan.
   - **Digger** ×2: little damage, but digs a deep hole right under a nearby tank so it falls (fall damage).
-  - **Dirt Bomb** ×2: no damage; piles up a mound. A tank covered by dirt is **buried**; its next shot just digs it out (it can't hurt itself doing that), or it can drive out.
+  - **Dirt Bomb** ×2: no damage; piles up a mound. A tank covered by dirt is **buried**; pressing FIRE spends its whole turn digging out: no shell flies and no ammo is used (`digOut()` in game.js). It can also try to drive out. Either way it loses a turn.
   - **Bouncer** ×2: bounces off the hills twice before exploding.
   Weapon stats live in the `WEAPONS` list near the top of `game.js` (ammo, blast size, damage).
 - **Computer player:** It tests many shots "in its head", picks the best one, then adds some wobble. It gets more accurate with every shot. It also picks weapons: sometimes Big Bertha, Triple Shot or the Digger while it has ammo.

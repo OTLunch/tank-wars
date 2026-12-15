@@ -300,6 +300,8 @@ function bounceOffGround(s) {
 function fire() {
   if (state.phase !== 'aiming') return;
   const tank = state.tanks[state.current];
+  // Buried: pressing FIRE spends the whole turn digging out. No shell, no ammo used.
+  if (isBuried(tank)) return digOut(tank);
   if (ammoLeft(tank, tank.weapon) <= 0) tank.weapon = 'shell';
   const w = WEAPONS[tank.weapon];
   if (w.ammo !== Infinity) tank.ammo[w.id]--;
@@ -405,6 +407,28 @@ function addMound(cx, cy) {
 }
 
 // A tank is buried when dirt covers the middle of it
+// A buried tank clears the dirt around itself. The ground under it stays put, so it doesn't fall.
+function digOut(tank) {
+  tank.timeouts = 0;
+  const t = state.terrain;
+  for (let x = Math.floor(tank.x - 34); x <= Math.ceil(tank.x + 34); x++) {
+    if (x < 0 || x >= W) continue;
+    const dx = Math.abs(x - tank.x);
+    const floor = dx <= 16 ? tank.y : tank.y - (dx - 16) * 2.5; // a little pit with sloped sides
+    if (t[x] < floor) t[x] = floor;
+  }
+  for (let i = 0; i < 25; i++) {
+    state.particles.push({ x: tank.x + rand(-20, 20), y: tank.y - rand(5, 25), vx: rand(-90, 90), vy: rand(-200, -60), age: 0, life: rand(0.5, 1), color: '#8a5a32', size: rand(2, 4) });
+  }
+  addText(tank.x, tank.y - 40, 'Dug out!', '#d7a86e');
+  playNoise(0.35, 500, 0.4);
+  if (state.mode === 'online' && !tank.isRemote) {
+    send('fire', { angle: tank.angle, power: tank.power, weapon: tank.weapon });
+  }
+  state.phase = 'settling'; // then the turn passes
+  updateControls();
+}
+
 function isBuried(t) {
   const xi = clamp(Math.round(t.x), 0, W - 1);
   return state.terrain[xi] < t.y - 8;
@@ -1069,6 +1093,7 @@ function updateControls() {
   else if (state.phase === 'driving') label = 'Driving…';
   else if (state.phase !== 'aiming') label = 'Fire!';
   else label = t.name === 'You' ? 'Your turn' : `${t.name}'s turn`;
+  if (state.phase === 'aiming' && state.terrain && isBuried(t)) label += ' (buried: FIRE digs out)';
   turnLabel.textContent = label;
   lastWindEl.textContent = t.lastWind == null
     ? 'Last shot wind: no shots yet'
